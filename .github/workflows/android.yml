@@ -2,6 +2,7 @@ name: Android APK
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -17,7 +18,8 @@ jobs:
           JAVA_HOME=${JAVA_HOME_17_X64:-$JAVA_HOME} gradle --no-daemon assembleDebug 2>&1 | tee build.log
       - name: Errori
         if: always()
-        run: grep -E "^e: |error:|FAILURE|What went wrong" -A3 build.log | head -150 || true
+        run: |
+          grep -E "^e: |error:|FAILURE|What went wrong" -A3 build.log | head -150 || true
       - name: APK
         uses: actions/upload-artifact@v4
         with:
