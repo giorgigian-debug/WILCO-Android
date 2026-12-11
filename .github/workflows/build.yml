@@ -10,14 +10,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
       - name: Compila
         run: |
-          gradle --version | head -3
-          gradle --no-daemon assembleDebug 2>&1 | tee build.log
+          export JAVA_HOME=${JAVA_HOME_17_X64:-$JAVA_HOME}
+          java -version 2>&1 | head -1; gradle --version | head -3
+          JAVA_HOME=${JAVA_HOME_17_X64:-$JAVA_HOME} gradle --no-daemon assembleDebug 2>&1 | tee build.log
       - name: Errori
         if: always()
         run: grep -E "^e: |error:|FAILURE|What went wrong" -A3 build.log | head -150 || true
