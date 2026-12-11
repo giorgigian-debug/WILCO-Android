@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compila
         run: |
+          set -o pipefail
           export JAVA_HOME=${JAVA_HOME_17_X64:-$JAVA_HOME}
           java -version 2>&1 | head -1; gradle --version | head -3
           JAVA_HOME=${JAVA_HOME_17_X64:-$JAVA_HOME} gradle --no-daemon assembleDebug 2>&1 | tee build.log
