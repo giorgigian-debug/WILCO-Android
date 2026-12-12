@@ -22,7 +22,19 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // Chiave SOLO per i test: e' sempre la stessa, cosi' ogni nuova build si installa
+    // sopra la precedente senza disinstallare e senza perdere i dati.
+    // La chiave di pubblicazione su Play sara' un'altra e non stara' mai nel repo.
+    signingConfigs {
+        create("test") {
+            storeFile = rootProject.file("test-signing/wilco-test.jks")
+            storePassword = "wilcotest"
+            keyAlias = "wilcotest"
+            keyPassword = "wilcotest"
+        }
+    }
     buildTypes {
+        debug { signingConfig = signingConfigs.getByName("test") }
         release { isMinifyEnabled = false }
     }
 }
