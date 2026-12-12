@@ -63,14 +63,14 @@ import java.time.LocalDate
 class WilcoApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        Store.init(this); WilcoLink.init(this)
+        Store.init(this); WilcoLink.init(this); com.gianlucagiorgi.wilco.data.Feedback.init(this)
         Notifier.channels(this); Notifier.scheduleAll(this)
         SyncWorker.schedule(this)
     }
 }
 
 /** Schermate sopra le schede (come i fogli su iPhone). */
-enum class Sheet { NONE, BRIEFING, DEBRIEF, SETTINGS }
+enum class Sheet { NONE, BRIEFING, DEBRIEF, SETTINGS, REVIEW }
 
 object Nav {
     val tab = MutableStateFlow(0)
@@ -98,6 +98,8 @@ class MainActivity : ComponentActivity() {
             "debrief" -> Nav.sheet.value = Sheet.DEBRIEF
             "deadlines" -> Nav.tab.value = 1
             "inbox" -> Nav.tab.value = 2
+            "review" -> Nav.sheet.value = Sheet.REVIEW
+            "agenda" -> Nav.tab.value = 0
         }
         val u: Uri = i?.data ?: return
         if (u.path?.contains("d/") == true || u.host == "d") {
@@ -123,6 +125,8 @@ fun Root() {
         }
     }
     if (!onboarded) { OnboardingScreen { Settings.onboarded = true; onboarded = true }; return }
+    var profiled by remember { mutableStateOf(com.gianlucagiorgi.wilco.data.Features.profileChosen) }
+    if (!profiled) { com.gianlucagiorgi.wilco.ui.ProfilePickScreen { profiled = true; Notifier.scheduleAll(com.gianlucagiorgi.wilco.data.Feedback.context()!!) }; return }
 
     val tab by Nav.tab.collectAsState()
     val sheet by Nav.sheet.collectAsState()
@@ -167,8 +171,11 @@ fun Root() {
             Sheet.BRIEFING -> BriefingScreen { Nav.sheet.value = Sheet.NONE }
             Sheet.DEBRIEF -> DebriefScreen { Nav.sheet.value = Sheet.NONE }
             Sheet.SETTINGS -> SettingsScreen { Nav.sheet.value = Sheet.NONE }
+            Sheet.REVIEW -> com.gianlucagiorgi.wilco.ui.ReviewScreen { Nav.sheet.value = Sheet.NONE }
             Sheet.NONE -> {}
         }
+        com.gianlucagiorgi.wilco.ui.BannerHost()
+        com.gianlucagiorgi.wilco.ui.CelebrationHost()
     }
 }
 

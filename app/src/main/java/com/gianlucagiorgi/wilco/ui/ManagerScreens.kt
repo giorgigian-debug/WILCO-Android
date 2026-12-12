@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HourglassBottom
@@ -70,7 +71,18 @@ fun AttachBar(id: String, onChange: () -> Unit) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach { Attachments.addUri(ctx, id, it) }; onChange()
     }
+    var shot by remember { mutableStateOf<java.io.File?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (!ok) shot?.delete()
+        shot = null; onChange()
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        Pill("Fotocamera", Icons.Default.PhotoCamera, Accent) {
+            val f = Attachments.add(ctx, id, "foto-" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".jpg", ByteArray(0))
+            shot = f
+            runCatching { camera.launch(androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)) }
+                .onFailure { f.delete(); com.gianlucagiorgi.wilco.data.Feedback.red("Fotocamera non disponibile") }
+        }
         Pill("Foto", Icons.Default.AttachFile, Accent) { pick.launch("image/*") }
         Pill("File", Icons.Default.AttachFile, Accent) { pick.launch("*/*") }
     }
@@ -179,9 +191,9 @@ fun InboxScreen() {
                         Text(t.title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Text("Da ${WilcoLink.requestedBy(t) ?: "un collega"} · entro il ${t.due?.format(dateFmt)}", color = Dim)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-                            Pill("WILCO", Icons.Default.ThumbUp, Accent) {
+                            if (com.gianlucagiorgi.wilco.data.Features.WILCO_BUTTON.on) Pill("WILCO", Icons.Default.ThumbUp, Accent) {
                                 pickDate(ctx, t.due ?: LocalDate.now()) { d ->
-                                    if (WilcoLink.acknowledge(t.id, d)) Toast.makeText(ctx, "Mandato: WILCO, entro il ${d.format(Fmt.dmy)}", Toast.LENGTH_SHORT).show()
+                                    if (WilcoLink.acknowledge(t.id, d)) com.gianlucagiorgi.wilco.data.Feedback.ok("Mandato: WILCO, entro il ${d.format(Fmt.dmy)}")
                                 }
                             }
                             Pill("Fatto", Icons.Default.Check, Ok) {
@@ -228,9 +240,9 @@ fun InboxScreen() {
                 title = ""; person = ""; notes = ""; draft = "draft-" + System.nanoTime()
                 scope.launch {
                     when (val r = WilcoLink.delegate(t)) {
-                        is WilcoLink.SendResult.Sent -> Toast.makeText(ctx, "Arrivata a ${t.person} su WILCO", Toast.LENGTH_SHORT).show()
+                        is WilcoLink.SendResult.Sent -> com.gianlucagiorgi.wilco.data.Feedback.ok("Arrivata a ${t.person} su WILCO")
                         is WilcoLink.SendResult.InviteLink -> share(r.url, t)
-                        else -> Toast.makeText(ctx, "Salvata qui. Non sono riuscito a mandarla: riprova da Sollecita.", Toast.LENGTH_LONG).show()
+                        else -> com.gianlucagiorgi.wilco.data.Feedback.ok("Salvata qui. Non sono riuscito a mandarla: riprova da Sollecita.")
                     }
                 }
             }
@@ -250,10 +262,10 @@ fun InboxScreen() {
                 Text(t.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp))
                 Text("Entro il " + (t.due?.format(dateFmt) ?: "—") + if (late) " · in ritardo" else "", color = if (late) NowRed else Dim, fontSize = 14.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    Pill("Ricevuto", Icons.Default.Check, Ok) { Store.upsert(t.copy(done = true, completedAt = System.currentTimeMillis())) }
+                    Pill("Ricevuto", Icons.Default.Check, Ok) { Store.upsert(t.copy(done = true, completedAt = System.currentTimeMillis())); com.gianlucagiorgi.wilco.data.Feedback.ok("Ricevuto"); com.gianlucagiorgi.wilco.data.Feedback.tick() }
                     Pill("Sollecita", Icons.Default.NotificationsActive, Accent) {
                         scope.launch {
-                            if (WilcoLink.nudge(t)) Toast.makeText(ctx, "Promemoria mandato su WILCO", Toast.LENGTH_SHORT).show()
+                            if (WilcoLink.nudge(t)) com.gianlucagiorgi.wilco.data.Feedback.ok("Promemoria mandato su WILCO")
                             else {
                                 val msg = "Ciao ${t.person}, ti ricordo \"${t.title}\" entro il ${t.due?.format(Fmt.dmy)}. Grazie!"
                                 ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Sollecita"))
@@ -264,8 +276,8 @@ fun InboxScreen() {
                         scope.launch {
                             when (val r = WilcoLink.delegate(t)) {
                                 is WilcoLink.SendResult.InviteLink -> share(r.url, t)
-                                is WilcoLink.SendResult.Sent -> Toast.makeText(ctx, "Arrivata su WILCO", Toast.LENGTH_SHORT).show()
-                                else -> Toast.makeText(ctx, "Non riesco a mandarla ora", Toast.LENGTH_SHORT).show()
+                                is WilcoLink.SendResult.Sent -> com.gianlucagiorgi.wilco.data.Feedback.ok("Arrivata su WILCO")
+                                else -> com.gianlucagiorgi.wilco.data.Feedback.ok("Non riesco a mandarla ora")
                             }
                         }
                     }

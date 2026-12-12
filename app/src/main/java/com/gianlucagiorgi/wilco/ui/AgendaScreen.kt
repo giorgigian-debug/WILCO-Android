@@ -64,6 +64,21 @@ import com.gianlucagiorgi.wilco.data.AgendaItem
 import com.gianlucagiorgi.wilco.data.Fmt
 import com.gianlucagiorgi.wilco.data.LocalTask
 import com.gianlucagiorgi.wilco.data.Store
+import com.gianlucagiorgi.wilco.data.Undo
+import com.gianlucagiorgi.wilco.data.Feedback
+import com.gianlucagiorgi.wilco.data.Features
+import com.gianlucagiorgi.wilco.data.Move
+import com.gianlucagiorgi.wilco.data.Priorities
+import com.gianlucagiorgi.wilco.data.Slips
+import com.gianlucagiorgi.wilco.data.ContactAction
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Replay
 import com.gianlucagiorgi.wilco.widget.AgendaWidget
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
@@ -75,23 +90,31 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.IsoFields
 import java.time.temporal.TemporalAdjusters
 
+/** Viste a scelta, come su iPhone: Oggi, 3 giorni, Settimana, Mese. */
+enum class AgendaView(val label: String, val days: Int) { TODAY("Oggi", 1), THREE("3 giorni", 3), WEEK("Settimana", 7), MONTH("Mese", 1) }
+
 @Composable
 fun AgendaScreen() {
     val ctx = LocalContext.current
     val v = storeVersion()
+    val undoCount by Undo.count.collectAsState()
+    var view by remember { mutableStateOf(runCatching { AgendaView.valueOf(Store.str("agenda.view", "WEEK")) }.getOrDefault(AgendaView.WEEK)) }
     var month by remember { mutableStateOf(YearMonth.now()) }
     var day by remember { mutableStateOf(LocalDate.now()) }
-    var gridOpen by remember { mutableStateOf(true) }
     var adding by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
+    var showDone by remember { mutableStateOf<LocalDate?>(null) }
     var open by remember { mutableStateOf<AgendaItem?>(null) }
 
     val first = month.atDay(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     val last = month.atEndOfMonth().with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
-    val monthItems = remember(v, month) { Agenda.items(ctx, first, last) }
+    val monthItems = remember(v, month, view) { if (view == AgendaView.MONTH) Agenda.items(ctx, first, last) else emptyList() }
     val busyDays = remember(monthItems) { monthItems.map { it.day }.toSet() }
-    val dayItems = remember(v, day) { Agenda.items(ctx, day, day) }
-    val overdue = remember(v, day) { if (day == LocalDate.now()) Agenda.overdue() else emptyList() }
+    // giorni mostrati: in Settimana da lunedì, nelle altre viste dal giorno scelto
+    val start = if (view == AgendaView.WEEK) day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) else day
+    val shown = (0 until view.days).map { start.plusDays(it.toLong()) }
+    val rangeItems = remember(v, start, view) { Agenda.items(ctx, start, shown.last()) }
+    val backlog = remember(v) { Agenda.backlog(ctx) }
     val deadlines = remember(v) { Store.tasks.value.filter { it.deadline && !it.done && it.due != null }.sortedBy { it.due } }
     LaunchedEffect(v) { AgendaWidget.refresh(ctx) }
 
@@ -99,20 +122,39 @@ fun AgendaScreen() {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.clickable { gridOpen = !gridOpen }, verticalAlignment = Alignment.CenterVertically) {
-                        Text(month.atDay(1).format(Fmt.monthYear).uppercase().replace(".", ""), fontSize = 40.sp, fontWeight = FontWeight.Light)
-                        Icon(if (gridOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Accent, modifier = Modifier.size(32.dp))
-                    }
+                    Text((if (view == AgendaView.MONTH) month.atDay(1) else day).format(Fmt.monthYear).uppercase().replace(".", ""),
+                        fontSize = 40.sp, fontWeight = FontWeight.Light,
+                        modifier = Modifier.clickable { month = YearMonth.now(); day = LocalDate.now() })
                     Spacer(Modifier.weight(1f))
+                    if (undoCount > 0) IconButton({ Undo.undo(ctx) }) { Icon(Icons.AutoMirrored.Filled.Undo, "Annulla", tint = Accent) }
                     IconButton({ searching = true }) { Icon(Icons.Default.Search, "Cerca", tint = Color.White) }
-                    IconButton({ month = YearMonth.now(); day = LocalDate.now() }) { Icon(Icons.Default.CalendarMonth, "Oggi", tint = Color.White) }
                     IconButton({ Nav.sheet.value = Sheet.SETTINGS }) { Icon(Icons.Default.Settings, "Impostazioni", tint = Color.White) }
                 }
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    AgendaView.entries.forEachIndexed { i, x ->
+                        SegmentedButton(view == x, { view = x; Store.setStr("agenda.view", x.name) },
+                            SegmentedButtonDefaults.itemShape(i, AgendaView.entries.size)) { Text(x.label, fontSize = 12.sp, maxLines = 1) }
+                    }
+                }
             }
-            if (gridOpen) item {
-                MonthGrid(month, day, busyDays, onDay = { day = it }, onSwipe = { month = month.plusMonths(it.toLong()) })
+            if (backlog.isNotEmpty()) item { BacklogCard(backlog) { open = it } }
+            if (view == AgendaView.MONTH) {
+                item { MonthGrid(month, day, busyDays, onDay = { day = it }, onSwipe = { month = month.plusMonths(it.toLong()) }) }
+                item { DayCard(day, Agenda.items(ctx, day, day), onOpen = { open = it }, onDone = { showDone = day }) }
+            } else {
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("‹ prima", color = Dim, modifier = Modifier.clickable { day = day.minusDays(view.days.toLong()) }.padding(8.dp))
+                        Text("oggi", color = Accent, modifier = Modifier.clickable { day = LocalDate.now() }.padding(8.dp))
+                        Text("dopo ›", color = Dim, modifier = Modifier.clickable { day = day.plusDays(view.days.toLong()) }.padding(8.dp))
+                    }
+                }
+                shown.forEach { d ->
+                    item(key = d.toString()) {
+                        DayCard(d, rangeItems.filter { it.day == d }, onOpen = { open = it }, onDone = { showDone = d }, Modifier.padding(bottom = 10.dp))
+                    }
+                }
             }
-            item { DayCard(day, dayItems, overdue, onOpen = { open = it }) }
             if (deadlines.isNotEmpty()) item {
                 CardBox(Modifier.padding(top = 12.dp)) {
                     deadlines.take(5).forEachIndexed { i, t ->
@@ -134,7 +176,51 @@ fun AgendaScreen() {
     }
     if (adding) AddSheet(day) { adding = false }
     if (searching) SearchSheet { searching = false }
+    showDone?.let { DoneSheet(it) { showDone = null } }
     open?.let { ItemSheet(it) { open = null } }
+}
+
+/** DA SPUNTARE: i giorni passati non spuntati restano finché non li spunti o li sposti. */
+@Composable
+private fun BacklogCard(items: List<AgendaItem>, onOpen: (AgendaItem) -> Unit) {
+    val ctx = LocalContext.current
+    var expanded by remember { mutableStateOf(items.size <= 4) }
+    CardBox(Modifier.padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { expanded = !expanded }) {
+            Text("DA SPUNTARE", color = Accent, fontWeight = FontWeight.Black, fontSize = 14.sp, letterSpacing = 1.sp)
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.clip(CircleShape).background(Accent).padding(horizontal = 7.dp, vertical = 1.dp)) {
+                Text("${items.size}", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Accent)
+        }
+        if (expanded) items.forEach { it ->
+            Row(Modifier.fillMaxWidth().clickable { onOpen(it) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                CheckBox(Color(it.color), false, it.kind == AgendaItem.Kind.TASK) { Agenda.toggle(it) }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(it.displayTitle, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(Fmt.relDay(it.day) + (if (it.hasTime && !it.allDay) " · " + it.start.format(Fmt.time) else ""), color = Accent, fontSize = 13.sp)
+                }
+                Pill("Oggi", Icons.Default.WbSunny, Accent) { Agenda.reschedule(ctx, it, LocalDate.now()) }
+            }
+        }
+        if (items.size > 1) {
+            Spacer(Modifier.height(8.dp))
+            Text("Sposta tutti (${items.size})", color = Dim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                fun all(d: LocalDate) {
+                    var n = 0; items.forEach { if (Agenda.reschedule(ctx, it, d, quiet = true)) n++ }
+                    Feedback.ok((if (n == 1) "Spostato " else "Spostati $n ") + Move.label(d))
+                }
+                Pill("Oggi", Icons.Default.Replay, Accent, Modifier.weight(1f)) { all(Move.today) }
+                Pill("Domani", Icons.Default.WbSunny, Accent, Modifier.weight(1f)) { all(Move.tomorrow) }
+                Pill("Lunedì", Icons.Default.CalendarMonth, Color(0xFF0A84FF), Modifier.weight(1f)) { all(Move.monday) }
+                Pill("Altra data", Icons.Default.Event, Color(0xFFBF5AF2), Modifier.weight(1f)) { pickDate(ctx, LocalDate.now().plusDays(2)) { all(it) } }
+            }
+        }
+    }
 }
 
 @Composable
@@ -188,16 +274,21 @@ private fun MonthGrid(month: YearMonth, selected: LocalDate, busy: Set<LocalDate
 }
 
 @Composable
-private fun DayCard(day: LocalDate, items: List<AgendaItem>, overdue: List<LocalTask>, onOpen: (AgendaItem) -> Unit) {
+private fun DayCard(day: LocalDate, items: List<AgendaItem>, onOpen: (AgendaItem) -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier) {
     val now = LocalDateTime.now()
     val done = items.count { it.done }
     val meetings = items.count { it.isMeeting }
     val vtc = items.count { it.isMeeting && it.isVideoCall }
-    CardBox {
+    val prio = Priorities.of(day).mapNotNull { id -> items.firstOrNull { it.id == id } }
+    CardBox(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(Fmt.relDay(day), fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (items.isNotEmpty()) Text("$done/${items.size} fatti", color = Accent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(Fmt.relDay(day), fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                color = if (day == LocalDate.now()) Accent else Color.White)
+            if (items.isNotEmpty()) Text("$done/${items.size} fatti", color = Accent, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                modifier = Modifier.clickable(onClick = onDone).padding(4.dp))
         }
+        if (day != LocalDate.now() && day.year == LocalDate.now().year && kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), day)) > 1)
+            Text(Fmt.cap(day.format(Fmt.dayLong)), color = Dim, fontSize = 13.sp)
         if (items.isNotEmpty()) {
             LinearProgressIndicator(
                 progress = { done.toFloat() / items.size }, color = Accent, trackColor = Card2,
@@ -205,25 +296,17 @@ private fun DayCard(day: LocalDate, items: List<AgendaItem>, overdue: List<Local
             )
             Text("Totale: ${items.size - meetings} task" + (if (meetings > 0) " · $meetings riunion${if (meetings == 1) "e" else "i"}" + (if (vtc > 0) " ($vtc VTC)" else "") else ""),
                 color = Accent, fontWeight = FontWeight.SemiBold)
+            if (Features.FUEL.on) FuelGauge(items.filter { !it.done }, day)
         }
-        if (overdue.isNotEmpty()) {
-            Text("ARRETRATI", color = NowRed, fontWeight = FontWeight.Black, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
-            overdue.forEach { t ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CheckBox(Accent, false, true) { Store.upsert(t.copy(done = true, completedAt = System.currentTimeMillis())) }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title.uppercase(), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(Fmt.relDay(t.due!!), color = NowRed, fontSize = 13.sp)
-                    }
-                    Pill("Oggi", Icons.Default.WbSunny, Accent) { Store.upsert(t.copy(due = LocalDate.now())) }
-                }
-            }
+        if (prio.isNotEmpty()) {
+            Text("★ PRIORITÀ", color = Accent, fontWeight = FontWeight.Black, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            prio.forEach { ItemRow(it, onOpen) }
+            HorizontalDivider(color = Card2)
         }
-        if (items.isEmpty() && overdue.isEmpty()) Text("Niente in agenda. Tocca + per aggiungere.", color = Dim, modifier = Modifier.padding(vertical = 12.dp))
+        if (items.isEmpty()) Text("Niente in agenda. Tocca + per aggiungere.", color = Dim, modifier = Modifier.padding(vertical = 12.dp))
         var lineDrawn = day != LocalDate.now()
         Spacer(Modifier.height(6.dp))
-        items.forEach { it ->
+        items.filter { it !in prio }.forEach { it ->
             if (!lineDrawn && it.hasTime && !it.allDay && it.start.isAfter(now)) { lineDrawn = true; NowLine(now.toLocalTime()) }
             ItemRow(it, onOpen)
         }
@@ -249,7 +332,9 @@ fun ItemRow(it: AgendaItem, onOpen: (AgendaItem) -> Unit) {
             Text(it.displayTitle, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (it.done) Dim else Color.White, textDecoration = if (it.done) TextDecoration.LineThrough else null)
             Row {
-                Text(if (it.hasTime && !it.allDay) it.start.format(Fmt.time) else "Tutto il giorno", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                if (Priorities.has(it)) Text("★ ", color = Accent, fontSize = 14.sp)
+                Text(if (it.hasTime && !it.allDay) it.start.format(Fmt.time) + "–" + it.end.format(Fmt.time) else "All day", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                it.location?.takeIf { l -> l.isNotBlank() }?.let { l -> Text("  " + l, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
                 Spacer(Modifier.weight(1f))
                 Text(it.calendar, color = Dim, fontSize = 13.sp, maxLines = 1)
             }
@@ -257,33 +342,49 @@ fun ItemRow(it: AgendaItem, onOpen: (AgendaItem) -> Unit) {
     }
 }
 
-/** Dettagli: Fatto, Sposta, Domani, Elimina, Apri nel calendario. */
+/** Dettagli: Fatto, Oggi · Domani · Lunedì · Altra data, priorità, check-list, luogo, contatti. */
 @Composable
 fun ItemSheet(ai: AgendaItem, onClose: () -> Unit) {
     val ctx = LocalContext.current
+    storeVersion()
     val task = ai.taskId?.let { Store.task(it) }
+    val person = task?.person ?: ContactAction.person(ai.title)
     FullSheet("Dettagli", onClose, "Fine") {
         item {
             CardBox {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CheckBox(Color(ai.color), ai.done, ai.kind == AgendaItem.Kind.TASK) { Agenda.toggle(ai); onClose() }
                     Spacer(Modifier.width(12.dp))
-                    Text(ai.displayTitle, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text(ai.displayTitle, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    val star = Priorities.has(ai)
+                    Text(if (star) "★" else "☆", color = Accent, fontSize = 28.sp, modifier = Modifier.clickable {
+                        if (Priorities.toggle(ai)) Feedback.ok(if (star) "Tolta dalle priorità" else "Priorità del giorno")
+                        else Feedback.red("Hai già 3 priorità per questo giorno")
+                    }.padding(6.dp))
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(Fmt.cap(ai.start.format(DateTimeFormatter.ofPattern("EEE d MMM", Fmt.it))) +
                     if (ai.hasTime && !ai.allDay) " · " + ai.start.format(Fmt.time) + "–" + ai.end.format(Fmt.time) else " · tutto il giorno",
                     fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(ai.calendar, color = Dim)
-                ai.location?.takeIf { it.isNotBlank() }?.let { Text(it, color = Dim) }
+                ai.location?.takeIf { it.isNotBlank() }?.let { loc ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0?q=" + android.net.Uri.encode(loc)))) }
+                            .onFailure { Feedback.red("Nessuna app di mappe") }
+                    }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Place, null, tint = Accent, modifier = Modifier.size(18.dp))
+                        Text("  $loc", color = Accent, modifier = Modifier.weight(1f))
+                        Text("Naviga", color = Accent, fontWeight = FontWeight.Bold)
+                    }
+                }
                 task?.notes?.let { Text(it, color = Dim, modifier = Modifier.padding(top = 6.dp)) }
+                val slips = Slips.count(ai)
+                if (slips >= 3) Text("Rimandato $slips volte", color = NowRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
             }
             Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill(if (ai.done) "Non fatto" else "Fatto", Icons.Default.Check, Ok) { Agenda.toggle(ai); onClose() }
-                Pill("Domani", Icons.Default.WbSunny, Accent) { Agenda.reschedule(ctx, ai, ai.day.plusDays(1)); onClose() }
-                Pill("Sposta", Icons.Default.Event, Color(0xFF0A84FF)) { pickDate(ctx, ai.day) { Agenda.reschedule(ctx, ai, it); onClose() } }
-            }
+            Pill(if (ai.done) "Rimetti da fare" else "Fatto", Icons.Default.Check, if (ai.done) NowRed else Ok, Modifier.fillMaxWidth()) { Agenda.toggle(ai); onClose() }
+            Spacer(Modifier.height(8.dp))
+            MoveRow(ai, onDone = onClose)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (ai.eventId != null) Pill("Apri nel calendario", Icons.Default.CalendarMonth, Dim) {
@@ -291,9 +392,13 @@ fun ItemSheet(ai: AgendaItem, onClose: () -> Unit) {
                 }
                 Pill("Elimina", Icons.Default.Delete, NowRed) {
                     if (ai.taskId != null) Store.remove(ai.taskId) else ai.eventId?.let { Agenda.deleteEvent(ctx, it) }
+                    Feedback.ok("Eliminato")
                     onClose()
                 }
             }
+            if (person != null) { Spacer(Modifier.height(8.dp)); ContactCard(person, ai.title) }
+            if (Features.CHECKLISTS.on) { Spacer(Modifier.height(8.dp)); ChecklistCard(ai) }
+            Spacer(Modifier.height(40.dp))
         }
     }
 }
@@ -313,7 +418,11 @@ fun AddSheet(day: LocalDate, onClose: () -> Unit) {
     }
     FullSheet("Nuovo impegno", onClose, "Annulla") {
         item {
-            Field(text, { text = it }, "Dentista domani alle 15")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Field(text, { text = it }, "Dentista domani alle 15") }
+                Spacer(Modifier.width(8.dp))
+                MicButton { text = it }
+            }
             Caption("Scrivi o detta come parli: WILCO capisce giorno e ora. Oppure sistema qui sotto.")
             CardBox {
                 ValueRow("Quando", Fmt.cap(date.format(DateTimeFormatter.ofPattern("EEE d MMM yyyy", Fmt.it)))) { pickDate(ctx, date) { date = it } }
@@ -339,6 +448,7 @@ fun AddSheet(day: LocalDate, onClose: () -> Unit) {
                 Store.setStr("add.cal", cal.toString())
                 if (cal == -1L || deadline) Store.upsert(LocalTask(title = title, due = date, time = time, deadline = deadline))
                 else Agenda.addEvent(ctx, cal, title, date, time)
+                Feedback.ok("Aggiunto " + Fmt.relDay(date).lowercase())
                 onClose()
             }
         }

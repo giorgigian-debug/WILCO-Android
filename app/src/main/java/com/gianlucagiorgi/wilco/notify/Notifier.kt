@@ -75,6 +75,19 @@ object Notifier {
         }
         if (Settings.briefingOn) at("brief", next(Settings.briefingMin), 1) else at("brief", LocalDateTime.MIN, 1)
         if (Settings.debriefOn) at("debrief", next(Settings.debriefMin), 2) else at("debrief", LocalDateTime.MIN, 2)
+        // revisione settimanale: venerdì alle 18:00
+        val friday = LocalDate.now().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.FRIDAY)).atTime(18, 0)
+            .let { if (it.isAfter(LocalDateTime.now())) it else it.plusWeeks(1) }
+        at("weekly", if (com.gianlucagiorgi.wilco.data.Features.WEEKLY.on) friday else LocalDateTime.MIN, 3)
+        // solleciti automatici delle deleghe: alle 9:00 del giorno di sollecito
+        var fu = 500
+        if (com.gianlucagiorgi.wilco.data.Features.AUTO_FOLLOW_UP.on)
+            Store.tasks.value.filter { it.person != null && !it.done }.take(50).forEach { t ->
+                val d = t.followUp ?: t.due ?: LocalDate.now().plusDays(1)
+                at("follow", (if (d.isAfter(LocalDate.now())) d else LocalDate.now()).atTime(9, 0).let { w ->
+                    if (w.isAfter(LocalDateTime.now())) w else LocalDateTime.now().plusMinutes(1) }, fu++, t.id)
+            }
+        for (r in fu until 550) at("follow", LocalDateTime.MIN, r)
         // scadenze: avvisi X giorni prima alle 9:00 e il giorno stesso
         var req = 100
         Store.tasks.value.filter { it.deadline && !it.done && it.due != null }.forEach { t ->
@@ -103,6 +116,11 @@ class AlarmReceiver : BroadcastReceiver() {
                 Notifier.show(ctx, "DEBRIEFING di OGGI",
                     if (open == 0) "Giornata chiusa: ${all.size}/${all.size} fatti." else "Ti mancano $open cose per chiudere la giornata.",
                     "debrief", Notifier.CH_BRIEF)
+            }
+            "weekly" -> Notifier.show(ctx, "REVISIONE SETTIMANALE", "Chiusi, slittati e cronici della settimana: 2 minuti per decidere.", "review", Notifier.CH_BRIEF)
+            "follow" -> Store.task(i.getStringExtra("extra") ?: "")?.takeIf { !it.done && it.person != null }?.let { t ->
+                Notifier.show(ctx, "Sollecita ${t.person}", t.title + (t.due?.let { " · entro il " + it.format(Fmt.dmy) } ?: ""), "inbox")
+                Store.upsert(t.copy(followUp = LocalDate.now().plusDays(com.gianlucagiorgi.wilco.data.Features.followUpDays.toLong())))
             }
             "due" -> {
                 val (id, d) = (i.getStringExtra("extra") ?: "|").split("|").let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 0) }

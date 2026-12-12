@@ -99,6 +99,8 @@ fun AssistantScreen() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Field(q, { q = it }, "Chiedi qualcosa alla tua agenda") }
                 Spacer(Modifier.width(8.dp))
+                MicButton { q = it; ask(it) }
+                Spacer(Modifier.width(8.dp))
                 Box(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(Accent).clickable(enabled = q.isNotBlank() && !busy) { ask(q) },
                     contentAlignment = Alignment.Center) { Icon(Icons.Default.AutoAwesome, "Chiedi", tint = Color.Black) }
             }
@@ -294,22 +296,14 @@ fun DebriefScreen(onClose: () -> Unit) {
     val ignored = remember { mutableStateListOf<String>().apply { addAll(Store.prefs.getStringSet(ignoredKey, emptySet())!!) } }
     val handled = remember { mutableStateListOf<Pair<String, String>>() }
     val open = items.filter { !it.done && !(it.kind == AgendaItem.Kind.EVENT && it.allDay) && it.id !in ignored } +
-        Agenda.overdue().filter { "task:${it.id}" !in ignored }.map { t -> Agenda.items(ctx, t.due!!, t.due!!).firstOrNull { it.taskId == t.id } }.filterNotNull()
+        Agenda.backlog(ctx).filter { it.id !in ignored && it.day.isBefore(from) }
     val done = items.count { it.done }
     val meetings = items.filter { it.isMeeting }
     val reminders = items.filter { it.kind == AgendaItem.Kind.TASK }
     val pct = if (items.isEmpty()) 100 else done * 100 / items.size
-    var verdict by remember { mutableStateOf("") }
-    var byAI by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var delegating by remember { mutableStateOf<AgendaItem?>(null) }
     val nextMonday = today.with(TemporalAdjusters.next(DayOfWeek.MONDAY))
-
-    LaunchedEffect(Unit) {
-        val numbers = "Fatti $done su ${items.size} ($pct%). Riunioni ${meetings.count { it.done }}/${meetings.size}. Promemoria ${reminders.count { it.done }}/${reminders.size}. Rimasti ${open.size}."
-        verdict = if (open.isEmpty()) "Giornata chiusa: $done su ${items.size}. Domani si riparte puliti." else "Chiuso il $pct% del piano: ${open.size} cose non fatte."
-        if (Settings.aiConsent) (WilcoAI.verdict(numbers) as? WilcoAI.Result.Ok)?.let { verdict = it.text; byAI = true }
-    }
 
     FullSheet("Debriefing", onClose) {
         item {
@@ -361,11 +355,6 @@ fun DebriefScreen(onClose: () -> Unit) {
             }
         }
         item {
-            Text("Il verdetto di WILCO", color = Dim, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
-            CardBox {
-                Row { Icon(Icons.Default.Headphones, null, tint = Accent); Spacer(Modifier.width(12.dp)); Text(verdict.ifEmpty { "…" }, fontSize = 16.sp) }
-            }
-            Caption(if (byAI) "Scritto dall'AI con i soli numeri qui sopra." else "Calcolato dai numeri, senza giri di parole.")
             Spacer(Modifier.height(14.dp))
             BigButton(if (sunday) "FAI IL BRIEFING DELLA SETTIMANA" else "FAI IL BRIEFING PER DOMANI", Icons.Default.WbSunny) { Nav.sheet.value = Sheet.BRIEFING }
             TextButton(onClose, Modifier.fillMaxWidth()) { Text("Chiudi la giornata", color = Color.White, fontWeight = FontWeight.SemiBold) }

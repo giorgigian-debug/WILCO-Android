@@ -74,12 +74,14 @@ object Agenda {
                         if (!d.isBefore(from) && !d.isAfter(to)) {
                             val key = "ev:${c.getLong(0)}:${c.getLong(2)}"
                             val s = if (d == start.toLocalDate()) start else d.atStartOfDay()
+                            // eventi di più giorni: ogni giorno si spunta da solo
+                            val dayKey = key + if (d != start.toLocalDate()) ":$d" else ""
                             out += AgendaItem(
-                                id = key + if (d != start.toLocalDate()) ":$d" else "",
+                                id = dayKey,
                                 title = c.getString(1) ?: "(senza titolo)",
                                 start = s, end = end, allDay = allDay || d != start.toLocalDate(), hasTime = !allDay,
                                 calendar = c.getString(5) ?: "", color = c.getInt(6), kind = AgendaItem.Kind.EVENT,
-                                done = Store.isEventDone(key), location = c.getString(7), eventId = c.getLong(0),
+                                done = Store.isEventDone(dayKey), location = c.getString(7), eventId = c.getLong(0),
                             )
                         }
                         d = d.plusDays(1)
@@ -107,35 +109,65 @@ object Agenda {
         return Store.tasks.value.filter { !it.done && it.due != null && it.due.isBefore(today) && it.due.isAfter(today.minusDays(30)) }
     }
 
+    /** Da spuntare: impegni dei giorni passati non spuntati (eventi fino a N giorni, attività di WILCO fino a 30). */
+    fun backlog(ctx: Context): List<AgendaItem> {
+        val today = LocalDate.now()
+        val evFrom = today.minusDays(Features.backlogDays.toLong())
+        return items(ctx, today.minusDays(30), today.minusDays(1)).filter { !it.done &&
+            (it.kind == AgendaItem.Kind.TASK || !it.day.isBefore(evFrom)) }
+    }
+
     fun toggle(item: AgendaItem) {
+        val nowDone = !item.done
         when (item.kind) {
             AgendaItem.Kind.TASK -> Store.task(item.taskId!!)?.let {
-                val d = !it.done
-                Store.upsert(it.copy(done = d, completedAt = if (d) System.currentTimeMillis() else null))
-                com.gianlucagiorgi.wilco.link.WilcoLink.reportDone(it.id, d)
+                Store.upsert(it.copy(done = nowDone, completedAt = if (nowDone) System.currentTimeMillis() else null))
+                com.gianlucagiorgi.wilco.link.WilcoLink.reportDone(it.id, nowDone)
             }
-            AgendaItem.Kind.EVENT -> Store.setEventDone(item.id.split(":").take(3).joinToString(":"), !item.done)
+            AgendaItem.Kind.EVENT -> Store.setEventDone(item.id, nowDone)
         }
+        Undo.push(Undo.Step.Toggle(if (nowDone) "spunta" else "tolta la spunta", item.id, item.taskId, item.done))
+        if (nowDone) { Feedback.ok("Fatto"); Feedback.tick(); Feedback.checkDayDone(item.day) }
+        else Feedback.red("Di nuovo da fare")
     }
 
     /** Sposta a un altro giorno: attività subito, eventi spostati nel calendario (stessa ora). */
-    fun reschedule(ctx: Context, item: AgendaItem, day: LocalDate): Boolean {
+    fun reschedule(ctx: Context, item: AgendaItem, day: LocalDate, quiet: Boolean = false): Boolean {
+        val ok = move(ctx, item, day)
+        if (ok) {
+            if (day.isAfter(item.day)) Slips.add(item)
+            if (!quiet) { Feedback.ok("Spostato " + Move.label(day)); Feedback.tick() }
+        } else if (!quiet) Feedback.red("Calendario in sola lettura: non si può spostare")
+        return ok
+    }
+
+    private fun move(ctx: Context, item: AgendaItem, day: LocalDate): Boolean {
         if (item.kind == AgendaItem.Kind.TASK) {
-            Store.task(item.taskId!!)?.let { Store.upsert(it.copy(due = day)) }; return true
+            val t = Store.task(item.taskId!!) ?: return false
+            Undo.push(Undo.Step.MoveTask("spostamento", t.id, t.due, t.time))
+            Store.upsert(t.copy(due = day)); return true
         }
         val id = item.eventId ?: return false
+        val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
+        // valori originali per "Annulla"
+        val orig = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else null
+            }
+        }.getOrNull()
         val shift = Duration.between(item.start.toLocalDate().atStartOfDay(), day.atStartOfDay())
         val v = ContentValues()
-        if (item.allDay) {
+        if (item.allDay && !item.hasTime) {
             val s = day.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
             v.put(CalendarContract.Events.DTSTART, s); v.put(CalendarContract.Events.DTEND, s + 86_400_000L)
         } else {
             v.put(CalendarContract.Events.DTSTART, item.start.plus(shift).millis())
             v.put(CalendarContract.Events.DTEND, item.end.plus(shift).millis())
         }
-        return runCatching {
-            ctx.contentResolver.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), v, null, null) > 0
-        }.getOrDefault(false).also { Store.bump() }
+        val ok = runCatching { ctx.contentResolver.update(uri, v, null, null) > 0 }.getOrDefault(false)
+        if (ok && orig != null) Undo.push(Undo.Step.MoveEvent("spostamento", id, orig.first, orig.second))
+        Store.bump()
+        return ok
     }
 
     /** Nuovo evento nel calendario scelto. */

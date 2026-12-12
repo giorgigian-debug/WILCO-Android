@@ -11,6 +11,10 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
@@ -51,11 +55,12 @@ class AgendaWidget : GlanceAppWidget() {
         Store.init(context)
         val today = LocalDate.now()
         val items = Agenda.items(context, today, today.plusDays(1))
-        provideContent { Content(items, today) }
+        val backlog = Agenda.backlog(context).size
+        provideContent { Content(items, today, backlog) }
     }
 
     @Composable
-    private fun Content(items: List<AgendaItem>, today: LocalDate) {
+    private fun Content(items: List<AgendaItem>, today: LocalDate, backlog: Int) {
         val now = LocalDateTime.now()
         val todayItems = items.filter { it.day == today }
         val tomorrow = items.filter { it.day == today.plusDays(1) }
@@ -70,6 +75,9 @@ class AgendaWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.defaultWeight())
                 Text("$done/${todayItems.size}", style = TextStyle(color = ColorProvider(Accent), fontSize = 14.sp, fontWeight = FontWeight.Bold))
             }
+            if (backlog > 0) Text("$backlog da spuntare",
+                modifier = GlanceModifier.padding(top = 4.dp).clickable(actionStartActivity<MainActivity>(actionParametersOf(openKey to "agenda"))),
+                style = TextStyle(color = ColorProvider(Accent), fontSize = 13.sp, fontWeight = FontWeight.Bold))
             Spacer(GlanceModifier.height(8.dp))
             LazyColumn {
                 var lineDrawn = false
@@ -94,10 +102,14 @@ class AgendaWidget : GlanceAppWidget() {
     @Composable
     private fun Line(it: AgendaItem) {
         Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(GlanceModifier.size(14.dp).cornerRadius(if (it.kind == AgendaItem.Kind.TASK) 7.dp else 3.dp)
-                .background(if (it.done) Color(it.color) else Color(it.color).copy(alpha = 0.25f))) {}
+            // spunta direttamente dal widget
+            Box(GlanceModifier.size(22.dp).clickable(actionRunCallback<ToggleFromWidget>(actionParametersOf(ToggleFromWidget.idKey to it.id))),
+                contentAlignment = Alignment.Center) {
+                Box(GlanceModifier.size(14.dp).cornerRadius(if (it.kind == AgendaItem.Kind.TASK) 7.dp else 3.dp)
+                    .background(if (it.done) Color(it.color) else Color(it.color).copy(alpha = 0.25f))) {}
+            }
             Spacer(GlanceModifier.width(8.dp))
-            Text(if (it.hasTime && !it.allDay) it.start.format(Fmt.time) else "Giorno",
+            Text(if (it.hasTime && !it.allDay) it.start.format(Fmt.time) else "All day",
                 modifier = GlanceModifier.width(52.dp),
                 style = TextStyle(color = ColorProvider(Dim), fontSize = 13.sp))
             Text(it.displayTitle, maxLines = 1,
@@ -108,6 +120,20 @@ class AgendaWidget : GlanceAppWidget() {
     companion object {
         suspend fun refresh(ctx: Context) { runCatching { AgendaWidget().updateAll(ctx) } }
     }
+}
+
+private val openKey = ActionParameters.Key<String>("open")
+
+/** Tocco sulla casella nel widget: spunta senza aprire l'app. */
+class ToggleFromWidget : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        Store.init(context); com.gianlucagiorgi.wilco.data.Feedback.init(context)
+        val id = parameters[idKey] ?: return
+        val today = LocalDate.now()
+        Agenda.items(context, today.minusDays(1), today.plusDays(1)).firstOrNull { it.id == id }?.let { Agenda.toggle(it) }
+        AgendaWidget().updateAll(context)
+    }
+    companion object { val idKey = ActionParameters.Key<String>("id") }
 }
 
 class AgendaWidgetReceiver : GlanceAppWidgetReceiver() {

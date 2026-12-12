@@ -66,7 +66,7 @@ fun SettingsScreen(onClose: () -> Unit) {
     val cals = remember { Agenda.calendars(ctx) }
     var confirmWipe by remember { mutableStateOf(false) }
     val contactsPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) scope.launch { val n = WilcoLink.scanContacts(); Toast.makeText(ctx, "$n contatti hanno WILCO", Toast.LENGTH_SHORT).show() }
+        if (ok) scope.launch { val n = WilcoLink.scanContacts(); com.gianlucagiorgi.wilco.data.Feedback.ok("$n contatti hanno WILCO") }
     }
 
     FullSheet("Impostazioni", onClose, "Fine") {
@@ -86,6 +86,26 @@ fun SettingsScreen(onClose: () -> Unit) {
                 }
             }
         } }
+        item { Group("Funzioni WILCO") {
+            com.gianlucagiorgi.wilco.data.Features.entries.forEach { f ->
+                Toggle(f.title, f.on) { f.on = it; com.gianlucagiorgi.wilco.notify.Notifier.scheduleAll(ctx) }
+                Text(f.subtitle, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+            }
+            if (com.gianlucagiorgi.wilco.data.Features.AUTO_FOLLOW_UP.on) {
+                val n = com.gianlucagiorgi.wilco.data.Features.followUpDays
+                ValueRow("Sollecita ogni", "$n giorni") {
+                    com.gianlucagiorgi.wilco.data.Features.followUpDays = if (n >= 7) 1 else n + 1
+                }
+            }
+            Link("Revisione settimanale") { com.gianlucagiorgi.wilco.Nav.sheet.value = com.gianlucagiorgi.wilco.Sheet.REVIEW }
+        } }
+        item { Group("Da spuntare") {
+            val d = com.gianlucagiorgi.wilco.data.Features.backlogDays
+            ValueRow("Eventi non spuntati restano per", "$d giorni") {
+                com.gianlucagiorgi.wilco.data.Features.backlogDays = when (d) { 3 -> 7; 7 -> 14; 14 -> 30; else -> 3 }
+            }
+            Caption("Le attività di WILCO restano finché non le spunti o le sposti.")
+        } }
         item { Group("Aspetto") {
             Toggle("Titoli in MAIUSCOLO", Settings.upperTitles) { Settings.upperTitles = it }
         } }
@@ -94,7 +114,7 @@ fun SettingsScreen(onClose: () -> Unit) {
             if (WilcoLink.discoverable) {
                 var ph by remember { mutableStateOf(WilcoLink.myPhone) }
                 Field(ph, { ph = it; WilcoLink.myPhone = it }, "Il tuo numero (+39…)")
-                TextButton({ scope.launch { WilcoLink.publishPhone(); Toast.makeText(ctx, "Fatto", Toast.LENGTH_SHORT).show() } }) { Text("Salva numero", color = Accent) }
+                TextButton({ scope.launch { WilcoLink.publishPhone(); com.gianlucagiorgi.wilco.data.Feedback.ok("Fatto") } }) { Text("Salva numero", color = Accent) }
             }
             Toggle("Trova chi ha WILCO in rubrica", WilcoLink.findContacts) {
                 WilcoLink.findContacts = it
