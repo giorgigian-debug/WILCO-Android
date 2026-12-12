@@ -18,6 +18,22 @@ Ogni push su `main` crea una nuova build e sostituisce la release `test`. Il num
 - [ ] **Briefing / Debriefing**: Fatto, Domani, Lunedì, Delega, Ignora solo oggi.
 - [ ] **Assistente** (serve Pro): consenso privacy, risposta impaginata.
 - [ ] **Impostazioni**: scelta calendari, titoli in maiuscolo, Elimina tutto.
+- [ ] **Viste** Oggi / 3 giorni / Settimana / Mese (scelta ricordata alla riapertura).
+- [ ] **Da spuntare**: un evento di ieri non spuntato compare in cima; spuntato sparisce; "Sposta tutti".
+- [ ] **Evento di più giorni**: spuntare un giorno non spunta gli altri.
+- [ ] **Sposta**: Oggi · Domani · Lunedì · Altra data; l'evento si sposta davvero nel calendario.
+- [ ] **Annulla** (freccia in alto): spunte e spostamenti, fino a 15 passi.
+- [ ] **Conferme**: banner verde a ogni azione, rosso per "Di nuovo da fare".
+- [ ] **Profilo al primo avvio** e Impostazioni → Funzioni WILCO (accese/spente).
+- [ ] **Suono di spunta** e **festa** quando spunti l'ultima cosa di oggi.
+- [ ] **Priorità ★** (max 3 al giorno), **Carburante**, **Fatti del giorno** (tocco su "3/6 fatti").
+- [ ] **Check-list** in un impegno; "le azioni del dopo diventano impegni".
+- [ ] **Scrivi a / Chiama** in un titolo → WhatsApp, SMS, Email, Chiama.
+- [ ] **Luogo** → Naviga apre le mappe.
+- [ ] **Revisione settimanale** e PDF; notifica venerdì alle 18 (se accesa).
+- [ ] **Solleciti automatici** delle deleghe (se accesi).
+- [ ] **Dettatura** (microfono) in + e nell'Assistente; **Fotocamera** negli allegati.
+- [ ] **Widget**: spunta dalla casella senza aprire l'app; "N da spuntare".
 - [ ] **Deleghe Android ↔ iPhone**: invio, ricezione, pollice WILCO, scadenza uguale sui due telefoni.
 
 ## Telefoni
