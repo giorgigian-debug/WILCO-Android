@@ -1,11 +1,18 @@
 # WILCO Android — guida al collaudo
 
-## Installare
-1. Dal telefono Android apri il repo su GitHub → **Releases** → **WILCO test** → scarica `WILCO-test.apk`.
-2. Aprilo e consenti l'installazione da origini sconosciute (solo per il browser che usi).
-3. Le build successive si installano **sopra** la precedente: non serve disinstallare e i dati restano.
+## Installare (la prima volta)
+1. Accetta l'invito di Gianluca al repo **WILCO-Android** (arriva per email da GitHub).
+2. Sul telefono Android apri **Chrome** e vai su github.com. Accedi con il tuo account GitHub.
+3. Apri `github.com/giorgigian-debug/WILCO-Android/releases/tag/test`.
+4. In fondo alla pagina, sotto **Assets**, tocca **WILCO-test.apk**. Chrome lo scarica (circa 22 MB). Se chiede conferma, tocca **Scarica comunque**.
+5. A download finito tocca **Apri**. La prima volta Android chiede di **consentire le app da questa origine**: tocca **Impostazioni**, accendi **Consenti da questa origine** per Chrome, poi torna indietro.
+6. Tocca **Installa**. Se compare **Play Protect** ("app non riconosciuta"), tocca **Altri dettagli** → **Installa comunque**.
+7. Apri **WILCO**: 5 pagine di benvenuto, poi consenti **Calendario** e **Notifiche**, e scegli un profilo.
+8. Widget: tieni premuto sulla Home → **Widget** → **WILCO** → trascinalo sulla Home.
 
-Ogni push su `main` crea una nuova build e sostituisce la release `test`. Il numero di build è in Impostazioni → Info app (versione `0.1.<n>`).
+## Aggiornare
+Stessi passi 3-6: la nuova versione si installa **sopra** la precedente, senza disinstallare e senza perdere i dati.
+Ogni push su `main` crea una nuova build e sostituisce la release `test`. Il titolo della release dice il numero di build.
 
 > La chiave in `test-signing/` serve solo ai test. Per Play Store useremo un'altra chiave, fuori dal repo.
 
@@ -34,6 +41,10 @@ Ogni push su `main` crea una nuova build e sostituisce la release `test`. Il num
 - [ ] **Solleciti automatici** delle deleghe (se accesi).
 - [ ] **Dettatura** (microfono) in + e nell'Assistente; **Fotocamera** negli allegati.
 - [ ] **Widget**: spunta dalla casella senza aprire l'app; "N da spuntare".
+- [ ] **Condividi** un impegno a un contatto WILCO → l'altro lo trova in In arrivo → **Inserisci** (anche da/verso iPhone).
+- [ ] **In arrivo**: Chiedi a qualcuno (+), Aspetti da altri, **Ricordaglielo** (WILCO, WhatsApp, SMS, Mail, Chiama, Teams, Slack).
+- [ ] **Link riunione** in un nuovo impegno (link fissi in Impostazioni) e **Entra** nei dettagli.
+- [ ] **Dimensione del testo** (Impostazioni → Aspetto), anche nel widget.
 - [ ] **Deleghe Android ↔ iPhone**: invio, ricezione, pollice WILCO, scadenza uguale sui due telefoni.
 
 ## Telefoni
