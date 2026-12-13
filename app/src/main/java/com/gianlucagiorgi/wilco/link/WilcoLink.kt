@@ -45,6 +45,14 @@ object WilcoLink {
     data class Payload(
         val t: String, val id: String, val title: String? = null, val due: LocalDate? = null,
         val from: String? = null, val notes: String? = null, val files: List<Pair2>? = null,
+        // impegno mandato in copia (t = "evt"): date e ore esatte, in secondi dal 1/1/2001
+        val start: Double? = null, val end: Double? = null, val allDay: Boolean? = null,
+        val place: String? = null, val link: String? = null,
+    )
+    /** impegno ricevuto in copia da un altro utente WILCO, in attesa di "Inserisci" */
+    data class SharedEvent(
+        val id: String, val from: String, val title: String, val start: Long, val end: Long?,
+        val allDay: Boolean, val place: String?, val link: String?,
     )
     /** allegato: nome + id del blob cifrato sul server */
     data class Pair2(val name: String, val blob: String)
@@ -99,10 +107,37 @@ object WilcoLink {
         get() = Store.str("link.myPhone")
         set(v) = Store.setStr("link.myPhone", v)
 
-    fun pair(person: String?) = person?.lowercase()?.takeIf { it.isNotBlank() }?.let { p -> pairs.firstOrNull { it.name.lowercase() == p } }
+    fun pair(person: String?): Pair? = person?.takeIf { it.isNotBlank() }?.let { p -> match(p, pairs) { it.name } }
+
+    /** "Bianca" e "Bianca Ferrarese" sono la stessa persona (se non ci sono dubbi) */
+    fun <T> match(person: String, list: List<T>, name: (T) -> String): T? {
+        val p = person.lowercase().trim()
+        list.firstOrNull { name(it).lowercase() == p }?.let { return it }
+        val words = p.split(" ").filter { it.isNotEmpty() }.toSet()
+        val near = list.filter { n ->
+            val w = name(n).lowercase().split(" ").filter { it.isNotEmpty() }.toSet()
+            w.isNotEmpty() && (words.containsAll(w) || w.containsAll(words))
+        }
+        return near.singleOrNull()
+    }
+
+    /** persone con WILCO (già collegate o trovate in rubrica) */
+    val people: List<String>
+        get() = (pairs.map { it.name } + onWilco.map { it.name }).filter { it.isNotBlank() }.distinctBy { it.lowercase() }.sorted()
+
+    /** impegni ricevuti in copia, da inserire */
+    var events: List<SharedEvent>
+        get() = arr("link.events").let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.run {
+            SharedEvent(getString("id"), optString("from"), optString("title"), getLong("start"),
+                if (has("end")) getLong("end") else null, optBoolean("allDay"),
+                optString("place").ifEmpty { null }, optString("link").ifEmpty { null })
+        } } }
+        set(v) = Store.setStr("link.events", JSONArray(v.map { e -> JSONObject().put("id", e.id).put("from", e.from).put("title", e.title)
+            .put("start", e.start).apply { e.end?.let { put("end", it) } }.put("allDay", e.allDay)
+            .apply { e.place?.let { put("place", it) }; e.link?.let { put("link", it) } } }).toString())
     fun isReceived(id: String) = received.containsKey(id)
     fun viaWilco(id: String) = sent.containsKey(id)
-    fun isOnWilco(name: String?) = name?.lowercase()?.let { n -> onWilco.any { it.name.lowercase() == n } || pairs.any { it.name.lowercase() == n } } ?: false
+    fun isOnWilco(name: String?) = name?.takeIf { it.isNotBlank() }?.let { n -> pair(n) != null || match(n, onWilco) { it.name } != null } ?: false
     fun requestedBy(t: LocalTask) = received[t.id]?.let { r -> pairs.firstOrNull { it.id == r.pair }?.name }
 
     // MARK: identità del telefono
@@ -143,6 +178,9 @@ object WilcoLink {
         p.title?.let { put("title", it) }; p.due?.let { put("due", swiftDate(it)) }
         p.from?.let { put("from", it) }; p.notes?.let { put("notes", it) }
         p.files?.let { f -> put("files", JSONArray(f.map { JSONObject().put("name", it.name).put("blob", it.blob) })) }
+        p.start?.let { put("due", it) }   // per "evt" la data è l'inizio esatto
+        p.end?.let { put("end", it) }; p.allDay?.let { put("allDay", it) }
+        p.place?.let { put("place", it) }; p.link?.let { put("link", it) }
     }.toString().toByteArray()
 
     fun decode(b: ByteArray): Payload? = runCatching {
@@ -154,6 +192,11 @@ object WilcoLink {
             from = o.optString("from").takeIf { o.has("from") },
             notes = o.optString("notes").takeIf { o.has("notes") },
             files = o.optJSONArray("files")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).run { Pair2(getString("name"), getString("blob")) } } },
+            start = if (o.has("due") && !o.isNull("due")) o.getDouble("due") else null,
+            end = if (o.has("end") && !o.isNull("end")) o.getDouble("end") else null,
+            allDay = if (o.has("allDay")) o.optBoolean("allDay") else null,
+            place = o.optString("place").takeIf { o.has("place") && !o.isNull("place") },
+            link = o.optString("link").takeIf { o.has("link") && !o.isNull("link") },
         )
     }.getOrNull()
 
@@ -241,6 +284,35 @@ object WilcoLink {
         return SendResult.InviteLink(res.getString("url") + "#k=" + key)
     }
 
+    /** Manda la copia di un impegno a chi ha WILCO: lo trova in In arrivo e lo inserisce nel suo calendario. */
+    suspend fun sendEvent(i: com.gianlucagiorgi.wilco.data.AgendaItem, to: String): Boolean {
+        register()
+        val pair = pair(to) ?: directPair(to) ?: return false
+        fun sw(t: java.time.LocalDateTime) = (t.atZone(ZoneId.systemDefault()).toEpochSecond() - SWIFT_EPOCH).toDouble()
+        val p = Payload("evt", java.util.UUID.randomUUID().toString().uppercase(), i.title, null, Settings.myName,
+            start = sw(i.start), end = sw(i.end), allDay = i.allDay || !i.hasTime, place = i.location,
+            link = com.gianlucagiorgi.wilco.data.MeetingLinks.find(i.notes ?: "") ?: com.gianlucagiorgi.wilco.data.MeetingLinks.find(i.location ?: ""))
+        val box = seal(p, pair.key) ?: return false
+        return call("send", auth().put("pair", pair.id).put("kind", "evt").put("box", box)) != null
+    }
+
+    /** "Inserisci": l'impegno ricevuto va nel calendario predefinito (o resta in WILCO se non si può scrivere). */
+    fun insert(ctx: Context, e: SharedEvent): String {
+        events = events.filter { it.id != e.id }
+        val start = Instant.ofEpochMilli(e.start).atZone(ZoneId.systemDefault()).toLocalDateTime()
+        val end = e.end?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime() }
+        val cal = com.gianlucagiorgi.wilco.data.Agenda.defaultWritableCalendar(ctx)
+        if (cal == null) {
+            Store.upsert(LocalTask(title = e.title, due = start.toLocalDate(), time = if (e.allDay) null else start.toLocalTime(), notes = "Da ${e.from} via WILCO"))
+            return "«${e.title}» inserito in WILCO"
+        }
+        val minutes = if (end != null) java.time.Duration.between(start, end).toMinutes().toInt().coerceAtLeast(5) else 60
+        val ok = com.gianlucagiorgi.wilco.data.Agenda.addEvent(ctx, cal.first, e.title, start.toLocalDate(),
+            if (e.allDay) null else start.toLocalTime(), minutes, e.place, e.link)
+        if (!ok) { events = events + e; return "" }
+        return "«${e.title}» inserito in ${cal.second}"
+    }
+
     suspend fun nudge(t: LocalTask): Boolean {
         val p = pair(t.person) ?: return false
         if (sent[t.id] != p.id) return false
@@ -291,22 +363,24 @@ object WilcoLink {
             )?.use { c -> while (c.moveToNext()) { val n = c.getString(0) ?: continue; phoneHash(c.getString(1) ?: "")?.let { byHash[it] = n } } }
         }
         val found = mutableListOf<Found>()
+        var failed = false
         byHash.keys.chunked(1500).forEach { chunk ->
-            val r = call("phone-find", auth().put("hashes", JSONArray(chunk))) ?: return@forEach
+            val r = call("phone-find", auth().put("hashes", JSONArray(chunk))) ?: run { failed = true; return@forEach }
             val a = r.optJSONArray("found") ?: return@forEach
             for (i in 0 until a.length()) a.getJSONObject(i).let { f -> byHash[f.getString("hash")]?.let { found += Found(it, f.getString("hash"), f.getString("pub")) } }
         }
+        // server non raggiungibile: tengo quelli già trovati
+        if (failed) return@withContext onWilco.size
         onWilco = found
         found.size
     }
 
     private suspend fun directPair(person: String?): Pair? {
-        val n = person?.lowercase() ?: return null
-        val f = onWilco.firstOrNull { it.name.lowercase() == n } ?: return null
+        val f = person?.let { match(it, onWilco) { o -> o.name } } ?: return null
         val key = sharedKey(f.pub) ?: return null
         val r = call("pair-direct", auth().put("hash", f.hash).put("pub", myPub)) ?: return null
         val p = Pair(r.getString("pair"), key, f.name)
-        pairs = pairs.filter { it.name.lowercase() != n } + p
+        pairs = pairs.filter { it.name.lowercase() != f.name.lowercase() } + p
         return p
     }
 
@@ -347,13 +421,30 @@ object WilcoLink {
                 continue
             }
             if (kind == "direct") {
-                val key = sharedKey(m.optString("pub")) ?: continue
-                pairs = pairs.filter { it.id != pairID } + Pair(pairID, key, ""); continue
+                val pub = m.optString("pub")
+                val key = sharedKey(pub) ?: continue
+                // il nome lo prendo dalla rubrica (stessa chiave pubblica), così si può rispondere subito
+                val name = onWilco.firstOrNull { it.pub == pub }?.name ?: ""
+                pairs = pairs.filter { it.id != pairID } + Pair(pairID, key, name); continue
             }
             val pair = pairs.firstOrNull { it.id == pairID } ?: continue
             val p = open(m.optString("box"), pair.key) ?: continue
+            // collegamento senza nome: prende quello di chi scrive
+            if (pair.name.isEmpty() && !p.from.isNullOrBlank()) pairs = pairs.map { if (it.id == pairID) it.copy(name = p.from) else it }
             when (p.t) {
                 "deleg" -> accept(p, pairID)
+                "evt" -> {
+                    val from = p.from?.ifBlank { null } ?: pair.name
+                    val start = p.start?.let { ((it + SWIFT_EPOCH) * 1000).toLong() } ?: System.currentTimeMillis()
+                    val e = SharedEvent(pairID + ":" + p.id, from, p.title ?: "Impegno", start,
+                        p.end?.let { ((it + SWIFT_EPOCH) * 1000).toLong() }, p.allDay ?: false, p.place, p.link)
+                    if (events.none { it.id == e.id }) {
+                        events = events + e
+                        val dt = Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault())
+                        Notifier.show(app, "$from ti manda un impegno", "\"${e.title}\" · " + dt.toLocalDate().format(Fmt.dmy) +
+                            (if (e.allDay) "" else " alle " + dt.toLocalTime().format(Fmt.time)) + ". Lo trovi in In arrivo.", "inbox")
+                    }
+                }
                 "nudge" -> Notifier.show(app, "${pair.name} ti ricorda", "\"${p.title ?: ""}\"" + (p.due?.let { " entro il " + it.format(Fmt.dmy) } ?: ""))
                 "done", "undo" -> Store.task(p.id)?.let { t ->
                     val d = p.t == "done"

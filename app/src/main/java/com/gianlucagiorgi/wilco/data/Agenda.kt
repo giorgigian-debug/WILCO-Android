@@ -58,6 +58,7 @@ object Agenda {
                     CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
                     CalendarContract.Instances.DISPLAY_COLOR, CalendarContract.Instances.EVENT_LOCATION,
                     CalendarContract.Instances.CALENDAR_ID, CalendarContract.Instances.SELF_ATTENDEE_STATUS,
+                    CalendarContract.Instances.DESCRIPTION,
                 ), null, null, CalendarContract.Instances.BEGIN + " ASC",
             )?.use { c ->
                 while (c.moveToNext()) {
@@ -81,7 +82,7 @@ object Agenda {
                                 title = c.getString(1) ?: "(senza titolo)",
                                 start = s, end = end, allDay = allDay || d != start.toLocalDate(), hasTime = !allDay,
                                 calendar = c.getString(5) ?: "", color = c.getInt(6), kind = AgendaItem.Kind.EVENT,
-                                done = Store.isEventDone(dayKey), location = c.getString(7), eventId = c.getLong(0),
+                                done = Store.isEventDone(dayKey), location = c.getString(7), eventId = c.getLong(0), notes = c.getString(10),
                             )
                         }
                         d = d.plusDays(1)
@@ -171,8 +172,18 @@ object Agenda {
     }
 
     /** Nuovo evento nel calendario scelto. */
-    fun addEvent(ctx: Context, cal: Long, title: String, day: LocalDate, time: LocalTime?, minutes: Int = 60, location: String? = null): Boolean {
+    /** calendario in cui scrivere: quello scelto in WILCO, altrimenti il primo scrivibile. Restituisce id e nome. */
+    fun defaultWritableCalendar(ctx: Context): kotlin.Pair<Long, String>? {
+        val w = calendars(ctx).filter { it.writable && it.id.toString() !in Store.hiddenCalendars }
+        val pref = Store.str("cal.default").toLongOrNull()
+        val c = w.firstOrNull { it.id == pref } ?: w.firstOrNull() ?: return null
+        return c.id to c.name
+    }
+
+    fun addEvent(ctx: Context, cal: Long, title: String, day: LocalDate, time: LocalTime?, minutes: Int = 60, location: String? = null, link: String? = null): Boolean {
+        Store.setStr("cal.default", cal.toString())
         val v = ContentValues().apply {
+            link?.takeIf { it.isNotBlank() }?.let { put(CalendarContract.Events.DESCRIPTION, it) }
             put(CalendarContract.Events.CALENDAR_ID, cal)
             put(CalendarContract.Events.TITLE, title)
             location?.let { put(CalendarContract.Events.EVENT_LOCATION, it) }

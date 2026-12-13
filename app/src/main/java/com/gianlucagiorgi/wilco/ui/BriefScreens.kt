@@ -276,7 +276,6 @@ fun BriefingScreen(onClose: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             BigButton("WILCO — si parte") { onClose() }
             Spacer(Modifier.height(10.dp))
-            RitualTimes(debrief = false)
             Spacer(Modifier.height(40.dp))
         }
     }
@@ -313,13 +312,8 @@ fun DebriefScreen(onClose: () -> Unit) {
                 HorizontalDivider(color = Card2, modifier = Modifier.padding(vertical = 10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Tile("$done/${items.size}", "fatti", if (pct >= 80) Ok else if (pct >= 50) Accent else NowRed, Modifier.weight(1f))
-                    Tile("$pct%", "efficienza", if (pct >= 75) Ok else if (pct >= 50) Accent else NowRed, Modifier.weight(1f))
-                    Tile("${open.size}", "rimasti", if (open.isEmpty()) Ok else Accent, Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Tile("${meetings.count { it.done }}/${meetings.size}", "riunioni", Color(0xFF0A84FF), Modifier.weight(1f))
-                    Tile("${reminders.count { it.done }}/${reminders.size}", "promemoria", Accent, Modifier.weight(1f))
+                    Tile("${open.size}", "rimasti", if (open.isEmpty()) Ok else Accent, Modifier.weight(1f))
                 }
             }
         }
@@ -358,7 +352,6 @@ fun DebriefScreen(onClose: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             BigButton(if (sunday) "FAI IL BRIEFING DELLA SETTIMANA" else "FAI IL BRIEFING PER DOMANI", Icons.Default.WbSunny) { Nav.sheet.value = Sheet.BRIEFING }
             TextButton(onClose, Modifier.fillMaxWidth()) { Text("Chiudi la giornata", color = Color.White, fontWeight = FontWeight.SemiBold) }
-            RitualTimes(debrief = true)
             Spacer(Modifier.height(40.dp))
         }
     }

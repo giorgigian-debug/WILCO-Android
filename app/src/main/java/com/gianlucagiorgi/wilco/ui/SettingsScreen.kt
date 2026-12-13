@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,6 +87,15 @@ fun SettingsScreen(onClose: () -> Unit) {
                 }
             }
         } }
+        item { RitualTimes(debrief = false); RitualTimes(debrief = true) }
+        item { Group("Link fissi delle riunioni") {
+            com.gianlucagiorgi.wilco.data.MeetingLinks.kinds.forEach { k ->
+                var u by remember { mutableStateOf(com.gianlucagiorgi.wilco.data.MeetingLinks.get(k)) }
+                Text(k, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                Field(u, { u = it; com.gianlucagiorgi.wilco.data.MeetingLinks.set(k, it) }, "https://…")
+            }
+            Caption("Li salvi una volta e li metti con un tocco in un nuovo impegno.")
+        } }
         item { Group("Funzioni WILCO") {
             com.gianlucagiorgi.wilco.data.Features.entries.forEach { f ->
                 Toggle(f.title, f.on) { f.on = it; com.gianlucagiorgi.wilco.notify.Notifier.scheduleAll(ctx) }
@@ -107,6 +117,13 @@ fun SettingsScreen(onClose: () -> Unit) {
             Caption("Le attività di WILCO restano finché non le spunti o le sposti.")
         } }
         item { Group("Aspetto") {
+            val cur = com.gianlucagiorgi.wilco.data.TextSize.current
+            Text("Dimensione del testo", fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                com.gianlucagiorgi.wilco.data.TextSize.entries.forEach { t ->
+                    Pill(t.label, null, if (t == cur) Accent else Dim, Modifier.weight(1f)) { com.gianlucagiorgi.wilco.data.TextSize.current = t }
+                }
+            }
             Toggle("Titoli in MAIUSCOLO", Settings.upperTitles) { Settings.upperTitles = it }
         } }
         item { Group("Contatti su WILCO") {

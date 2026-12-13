@@ -79,6 +79,7 @@ import com.gianlucagiorgi.wilco.data.LocalTask
 import com.gianlucagiorgi.wilco.data.Move
 import com.gianlucagiorgi.wilco.data.Store
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 // MARK: Conferme e festa
@@ -332,4 +333,124 @@ fun MicButton(onText: (String) -> Unit) {
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, "Parla pure"))
         }.onFailure { Feedback.red("Dettatura non disponibile su questo telefono") }
     }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Mic, "Detta", tint = Accent) }
+}
+
+// MARK: Condividi e Ricordaglielo
+
+private fun sendTo(ctx: Context, pkg: String?, text: String, subject: String? = null) {
+    val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    subject?.let { i.putExtra(Intent.EXTRA_SUBJECT, it) }
+    if (pkg != null) i.setPackage(pkg)
+    runCatching { ctx.startActivity(if (pkg == null) Intent.createChooser(i, "Condividi") else i) }
+        .onFailure { Feedback.red("App non installata sul telefono") }
+}
+
+/** Testo semplice di un impegno, per Mail, WhatsApp, SMS… */
+fun shareText(i: AgendaItem): String = buildString {
+    append(i.title).append("\n")
+    append(Fmt.cap(i.start.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", Fmt.it))))
+    if (i.hasTime && !i.allDay) append(" · ").append(i.start.format(Fmt.time)).append("–").append(i.end.format(Fmt.time))
+    i.location?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
+    i.meetingLink?.let { append("\n").append(it) }
+}
+
+/** Condividi un impegno: WILCO (contatti con la W), Mail, WhatsApp, SMS, Teams, Slack, Altro. */
+@Composable
+fun ShareSheet(item: AgendaItem, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val people = remember { com.gianlucagiorgi.wilco.link.WilcoLink.people }
+    val text = shareText(item)
+    FullSheet("Condividi", onClose) {
+        item {
+            Text(item.displayTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 8.dp))
+            SectionHeader("Su WILCO")
+            CardBox {
+                if (people.isEmpty()) Text("Nessun contatto con WILCO. Attiva Impostazioni → Contatti su WILCO.", color = Dim, fontSize = 14.sp)
+                people.forEach { p ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        scope.launch {
+                            if (com.gianlucagiorgi.wilco.link.WilcoLink.sendEvent(item, p)) { Feedback.ok("Mandato a $p su WILCO"); onClose() }
+                            else Feedback.red("Non sono riuscito a mandarlo. Riprova.")
+                        }
+                    }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(28.dp).clip(CircleShape).background(Accent), contentAlignment = Alignment.Center) {
+                            Text("W", color = Color.Black, fontWeight = FontWeight.Black)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(p, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Text("Manda", color = Accent, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Caption("Lo riceve in In arrivo e lo inserisce nel suo calendario con un tocco.")
+            }
+            SectionHeader("Altre app")
+            CardBox {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("Mail", Icons.Default.Email, Accent, Modifier.weight(1f)) {
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).putExtra(Intent.EXTRA_SUBJECT, item.title).putExtra(Intent.EXTRA_TEXT, text)) }
+                    }
+                    Pill("WhatsApp", Icons.Default.Chat, Ok, Modifier.weight(1f)) { sendTo(ctx, "com.whatsapp", text) }
+                    Pill("SMS", Icons.Default.Sms, Color(0xFF0A84FF), Modifier.weight(1f)) {
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).putExtra("sms_body", text)) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("Teams", Icons.Default.Chat, Color(0xFF6264A7), Modifier.weight(1f)) { sendTo(ctx, "com.microsoft.teams", text) }
+                    Pill("Slack", Icons.Default.Chat, Color(0xFF4A154B), Modifier.weight(1f)) { sendTo(ctx, "com.Slack", text) }
+                    Pill("Altro", Icons.Default.Event, Dim, Modifier.weight(1f)) { sendTo(ctx, null, text, item.title) }
+                }
+            }
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+/** Un solo "Ricordaglielo", poi la scelta: su WILCO (con la W) o Mail, WhatsApp, SMS, Chiama, Teams, Slack. */
+@Composable
+fun RemindSheet(t: LocalTask, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val person = t.person ?: ""
+    val c = remember(person) { findContact(ctx, person) }
+    val digits = c?.phone?.filter { it.isDigit() || it == '+' }
+    val msg = "Ciao $person, ti ricordo \"${t.title}\"" + (t.due?.let { " entro il " + it.format(Fmt.dmy) } ?: "") + ". Grazie!"
+    val onWilco = com.gianlucagiorgi.wilco.link.WilcoLink.viaWilco(t.id) || com.gianlucagiorgi.wilco.link.WilcoLink.pair(person) != null
+    fun open(i: Intent) = runCatching { ctx.startActivity(i) }.onFailure { Feedback.red("App non trovata sul telefono") }
+    FullSheet("Ricordaglielo", onClose) {
+        item {
+            Text("$person · ${t.title}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
+            if (onWilco) {
+                BigButton("Su WILCO", Icons.Default.Check) {
+                    scope.launch {
+                        if (com.gianlucagiorgi.wilco.link.WilcoLink.nudge(t)) { Feedback.ok("Promemoria mandato su WILCO"); onClose() }
+                        else Feedback.red("Non ha ancora aperto il tuo link: usa un'altra app")
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            CardBox {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("WhatsApp", Icons.Default.Chat, Ok, Modifier.weight(1f)) {
+                        val n = digits?.removePrefix("+")?.let { if (it.length <= 10) "39$it" else it }
+                        open(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + (n ?: "") + "?text=" + Uri.encode(msg))))
+                    }
+                    Pill("SMS", Icons.Default.Sms, Color(0xFF0A84FF), Modifier.weight(1f)) {
+                        open(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + (digits ?: ""))).putExtra("sms_body", msg))
+                    }
+                    Pill("Mail", Icons.Default.Email, Accent, Modifier.weight(1f)) {
+                        open(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + (c?.email ?: ""))).putExtra(Intent.EXTRA_SUBJECT, t.title).putExtra(Intent.EXTRA_TEXT, msg))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("Chiama", Icons.Default.Call, Ok, Modifier.weight(1f)) { open(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + (digits ?: "")))) }
+                    Pill("Teams", Icons.Default.Chat, Color(0xFF6264A7), Modifier.weight(1f)) { sendTo(ctx, "com.microsoft.teams", msg) }
+                    Pill("Slack", Icons.Default.Chat, Color(0xFF4A154B), Modifier.weight(1f)) { sendTo(ctx, "com.Slack", msg) }
+                }
+            }
+            Spacer(Modifier.height(40.dp))
+        }
+    }
 }

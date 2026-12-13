@@ -36,6 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -104,9 +107,15 @@ fun DeadlinesScreen() {
     val rows = tasks.filter { it.deadline && !it.done && it.due != null }.sortedBy { it.due }
     val done = tasks.filter { it.deadline && it.done }.sortedByDescending { it.completedAt }.take(10)
 
+    var adding by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        item { SectionHeader("Nuova scadenza", Icons.Default.Edit) }
         item {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) { SectionHeader("Nuova scadenza", Icons.Default.Edit) }
+                IconButton({ adding = !adding }) { Icon(if (adding) Icons.Default.Close else Icons.Default.Add, if (adding) "Chiudi" else "Nuova scadenza", tint = Accent) }
+            }
+        }
+        if (adding) item {
             CardBox {
                 Field(title, { title = it }, "Cosa scade? Es. bollo auto, F24, relazione")
                 ValueRow("Entro il", due.format(dateFmt)) { pickDate(ctx, due) { due = it } }
@@ -122,17 +131,18 @@ fun DeadlinesScreen() {
                 }
             }
         }
-        item {
+        if (adding) item {
             Spacer(Modifier.height(10.dp))
             BigButton("Aggiungi scadenza", Icons.Default.Add, enabled = title.isNotBlank()) {
                 val t = LocalTask(title = title.trim(), due = due, deadline = true, warnDays = warn)
                 Attachments.move(ctx, draft, t.id)
                 Store.upsert(t); Notifier.scheduleAll(ctx)
+                adding = false; com.gianlucagiorgi.wilco.data.Feedback.ok("Scadenza aggiunta")
                 title = ""; draft = "draft-" + System.nanoTime()
             }
         }
         item { SectionHeader("Tutte le scadenze", Icons.Default.HourglassBottom, rows.size) }
-        if (rows.isEmpty()) item { CardBox { Text("Nessuna scadenza. Scrivila qui sopra.", color = Dim) } }
+        if (rows.isEmpty()) item { CardBox { Text("Nessuna scadenza. Tocca + per aggiungerla.", color = Dim) } }
         else item {
             CardBox {
                 rows.forEachIndexed { i, t ->
@@ -174,6 +184,9 @@ fun InboxScreen() {
     var draft by remember { mutableStateOf("draft-" + System.nanoTime()) }
     var tick by remember { mutableStateOf(0) }
     var askName by remember { mutableStateOf(Settings.myName.isBlank()) }
+    var asking by remember { mutableStateOf(false) }
+    var reminding by remember { mutableStateOf<LocalTask?>(null) }
+    val shared = remember(tasks, tick) { WilcoLink.events }
     val waiting = tasks.filter { it.person != null && !it.done }.sortedBy { it.due }
     val received = tasks.filter { WilcoLink.isReceived(it.id) && !it.done }
 
@@ -183,6 +196,29 @@ fun InboxScreen() {
     }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        if (shared.isNotEmpty()) {
+            item { SectionHeader("Ricevuti su WILCO", Icons.Default.Inbox, shared.size) }
+            item {
+                CardBox {
+                    shared.forEachIndexed { i, e ->
+                        if (i > 0) HorizontalDivider(color = Card2, modifier = Modifier.padding(vertical = 6.dp))
+                        val dt = java.time.Instant.ofEpochMilli(e.start).atZone(java.time.ZoneId.systemDefault())
+                        Text(e.title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text("Da ${e.from} · " + Fmt.cap(dt.toLocalDate().format(dateFmt)) + (if (e.allDay) "" else " alle " + dt.toLocalTime().format(Fmt.time)) +
+                            (e.place?.let { " · $it" } ?: ""), color = Dim)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                            Pill("Inserisci", Icons.Default.Add, Accent) {
+                                val r = WilcoLink.insert(ctx, e)
+                                if (r.isEmpty()) com.gianlucagiorgi.wilco.data.Feedback.red("Non sono riuscito a inserirlo nel calendario. Riprova.")
+                                else com.gianlucagiorgi.wilco.data.Feedback.ok(r)
+                                tick++
+                            }
+                            Pill("Ignora", Icons.Default.Close, Dim) { WilcoLink.events = WilcoLink.events.filter { it.id != e.id }; tick++ }
+                        }
+                    }
+                }
+            }
+        }
         if (received.isNotEmpty()) {
             item { SectionHeader("Ti hanno chiesto", Icons.Default.Inbox, received.size) }
             item {
@@ -211,8 +247,14 @@ fun InboxScreen() {
                 }
             }
         }
-        item { SectionHeader("Nuova cosa da ricevere", Icons.Default.Edit) }
         item {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) { SectionHeader("Chiedi a qualcuno", Icons.Default.Edit) }
+                IconButton({ asking = !asking }) { Icon(if (asking) Icons.Default.Close else Icons.Default.Add, if (asking) "Chiudi" else "Chiedi a qualcuno", tint = Accent) }
+            }
+            if (!asking) Caption("Tocca + per chiedere una cosa a qualcuno: WILCO te la ricorda e ti aiuta a sollecitarla.")
+        }
+        if (asking) item {
             CardBox {
                 if (askName) {
                     Text("Come ti chiami? Lo vede chi riceve le tue richieste.", color = Dim, fontSize = 14.sp)
@@ -230,9 +272,10 @@ fun InboxScreen() {
                 key(tick) { AttachBar(draft) { tick++ } }
             }
         }
-        item {
+        if (asking) item {
             Spacer(Modifier.height(10.dp))
             BigButton("Aggiungi", Icons.Default.Add, enabled = title.isNotBlank() && person.isNotBlank()) {
+                asking = false
                 val t = LocalTask(title = title.trim(), person = person.trim(), due = due, notes = notes.trim().ifEmpty { null },
                     followUp = LocalDate.now().plusDays(2))
                 Attachments.move(ctx, draft, t.id)
@@ -247,9 +290,9 @@ fun InboxScreen() {
                 }
             }
         }
-        item { SectionHeader("Da ricevere", Icons.Default.Inbox, waiting.size.takeIf { it > 0 }) }
+        item { SectionHeader("Aspetti da altri", Icons.Default.Inbox, waiting.size.takeIf { it > 0 }) }
         if (waiting.isEmpty()) item {
-            CardBox { Text("Niente in attesa. Scrivi qui sopra cosa ti deve consegnare qualcuno: WILCO te lo ricorda e ti aiuta a sollecitarlo.", color = Dim) }
+            CardBox { Text("Niente in attesa.", color = Dim) }
         } else items(waiting, key = { it.id }) { t ->
             val late = (t.due ?: LocalDate.MAX).isBefore(LocalDate.now())
             CardBox(Modifier.padding(bottom = 10.dp)) {
@@ -263,15 +306,7 @@ fun InboxScreen() {
                 Text("Entro il " + (t.due?.format(dateFmt) ?: "—") + if (late) " · in ritardo" else "", color = if (late) NowRed else Dim, fontSize = 14.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                     Pill("Ricevuto", Icons.Default.Check, Ok) { Store.upsert(t.copy(done = true, completedAt = System.currentTimeMillis())); com.gianlucagiorgi.wilco.data.Feedback.ok("Ricevuto"); com.gianlucagiorgi.wilco.data.Feedback.tick() }
-                    Pill("Sollecita", Icons.Default.NotificationsActive, Accent) {
-                        scope.launch {
-                            if (WilcoLink.nudge(t)) com.gianlucagiorgi.wilco.data.Feedback.ok("Promemoria mandato su WILCO")
-                            else {
-                                val msg = "Ciao ${t.person}, ti ricordo \"${t.title}\" entro il ${t.due?.format(Fmt.dmy)}. Grazie!"
-                                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Sollecita"))
-                            }
-                        }
-                    }
+                    Pill("Ricordaglielo", Icons.Default.NotificationsActive, Accent) { reminding = t }
                     if (!WilcoLink.viaWilco(t.id)) Pill("Manda su WILCO", Icons.Default.Send, Color(0xFF0A84FF)) {
                         scope.launch {
                             when (val r = WilcoLink.delegate(t)) {
@@ -286,4 +321,5 @@ fun InboxScreen() {
         }
         item { Spacer(Modifier.height(40.dp)) }
     }
+    reminding?.let { RemindSheet(it) { reminding = null } }
 }

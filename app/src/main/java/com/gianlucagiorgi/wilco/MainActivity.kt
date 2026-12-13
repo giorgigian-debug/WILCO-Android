@@ -81,7 +81,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handle(intent)
-        setContent { WilcoTheme { Root() } }
+        com.gianlucagiorgi.wilco.data.TextSize.current
+        setContent {
+            WilcoTheme {
+                // dimensione del testo scelta in Impostazioni → Aspetto
+                val size by com.gianlucagiorgi.wilco.data.TextSize.flow.collectAsState()
+                val d = androidx.compose.ui.platform.LocalDensity.current
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * size.scale),
+                ) { Root() }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }

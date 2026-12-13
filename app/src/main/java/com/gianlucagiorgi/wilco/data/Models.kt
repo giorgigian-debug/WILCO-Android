@@ -24,8 +24,11 @@ data class AgendaItem(
     val attendees: Int = 0,
     val eventId: Long? = null,
     val taskId: String? = null,
+    val notes: String? = null,
 ) {
     enum class Kind { EVENT, TASK }
+    /** link della riunione (Zoom, Meet, Teams…) nel luogo o nelle note */
+    val meetingLink: String? get() = MeetingLinks.find(location ?: "") ?: MeetingLinks.find(notes ?: "")
 
     val day: LocalDate get() = start.toLocalDate()
     val displayTitle: String get() = TitleStyle.display(title)
@@ -36,7 +39,7 @@ data class AgendaItem(
             Regex("\\b(riunione|meeting|call|vtc|briefing|incontro)\\b", RegexOption.IGNORE_CASE).containsMatchIn(title))
     val isVideoCall: Boolean
         get() = Regex("zoom|teams|meet\\.google|webex|vtc", RegexOption.IGNORE_CASE)
-            .containsMatchIn((location ?: "") + " " + title)
+            .containsMatchIn((location ?: "") + " " + title + " " + (notes ?: ""))
     /** scadenze anche dai calendari: "scadenza", "scade", "entro" nel titolo */
     val isDeadline: Boolean
         get() = Regex("\\b(scadenza|scade|entro)\\b", RegexOption.IGNORE_CASE).containsMatchIn(title)

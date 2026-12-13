@@ -242,3 +242,34 @@ object ContactAction {
     private val rx = Regex("^(scrivi|scrivere|chiama|chiamare|telefona|telefonare|sollecita|sollecitare|messaggio)\\s+(?:a\\s+|al\\s+|alla\\s+)?(.+)$", RegexOption.IGNORE_CASE)
     fun person(title: String): String? = rx.find(title.trim())?.groupValues?.get(2)?.split(" per ", " su ", " di ", " - ", " – ")?.first()?.trim()?.takeIf { it.isNotEmpty() }
 }
+
+/** I link fissi delle tue riunioni (stanza personale di Zoom, Meet, Teams…): li salvi una volta, li metti con un tocco. */
+object MeetingLinks {
+    val kinds = listOf("Zoom", "Google Meet", "Teams", "Altro")
+    fun get(kind: String) = Store.str("meet.$kind")
+    fun set(kind: String, url: String) = Store.setStr("meet.$kind", url.trim())
+    val saved: List<kotlin.Pair<String, String>> get() = kinds.map { it to get(it) }.filter { it.second.startsWith("http") }
+    private val rx = Regex("https?://[^\\s<>\"]+")
+    /** primo link di videochiamata nel testo */
+    fun find(text: String): String? = rx.findAll(text).map { it.value }
+        .firstOrNull { Regex("zoom|meet\\.google|teams|webex|whereby|jitsi", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+    fun label(url: String): String {
+        val h = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: ""
+        return when {
+            "zoom" in h -> "Zoom"; "meet.google" in h -> "Google Meet"; "teams" in h -> "Teams"; "webex" in h -> "Webex"
+            h.isEmpty() -> "Link"; else -> h
+        }
+    }
+}
+
+/** Dimensione del testo dell'app (e del widget). Medio è quella di partenza. */
+enum class TextSize(val label: String, val scale: Float) {
+    SMALL("Piccolo", 0.85f), MEDIUM("Medio", 0.92f), LARGE("Grande", 1.0f), XLARGE("Molto grande", 1.15f);
+
+    companion object {
+        val flow = kotlinx.coroutines.flow.MutableStateFlow(MEDIUM)
+        var current: TextSize
+            get() = runCatching { valueOf(Store.str("text.size", "MEDIUM")) }.getOrDefault(MEDIUM).also { flow.value = it }
+            set(v) { Store.setStr("text.size", v.name); flow.value = v }
+    }
+}

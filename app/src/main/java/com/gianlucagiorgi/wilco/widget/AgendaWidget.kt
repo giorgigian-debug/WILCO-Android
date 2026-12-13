@@ -50,9 +50,14 @@ private val Bg = Color(0xFF1C1C1E)
 private val Dim = Color(0xFF8E8E93)
 
 /** Widget Home: oggi con la linea rossa dell'ora, poi DOMANI. */
+/** il testo del widget segue la dimensione scelta per l'app */
+private var k = 0.92f
+private fun sz(v: Int) = (v * k / 0.92f).sp
+
 class AgendaWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         Store.init(context)
+        k = com.gianlucagiorgi.wilco.data.TextSize.current.scale
         val today = LocalDate.now()
         val items = Agenda.items(context, today, today.plusDays(1))
         val backlog = Agenda.backlog(context).size
@@ -71,13 +76,13 @@ class AgendaWidget : GlanceAppWidget() {
         ) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(today.format(DateTimeFormatter.ofPattern("EEE d MMM", Fmt.it)).uppercase(),
-                    style = TextStyle(color = ColorProvider(Color.White), fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                    style = TextStyle(color = ColorProvider(Color.White), fontSize = sz(20), fontWeight = FontWeight.Bold))
                 Spacer(GlanceModifier.defaultWeight())
-                Text("$done/${todayItems.size}", style = TextStyle(color = ColorProvider(Accent), fontSize = 14.sp, fontWeight = FontWeight.Bold))
+                Text("$done/${todayItems.size}", style = TextStyle(color = ColorProvider(Accent), fontSize = sz(14), fontWeight = FontWeight.Bold))
             }
             if (backlog > 0) Text("$backlog da spuntare",
                 modifier = GlanceModifier.padding(top = 4.dp).clickable(actionStartActivity<MainActivity>(actionParametersOf(openKey to "agenda"))),
-                style = TextStyle(color = ColorProvider(Accent), fontSize = 13.sp, fontWeight = FontWeight.Bold))
+                style = TextStyle(color = ColorProvider(Accent), fontSize = sz(13), fontWeight = FontWeight.Bold))
             Spacer(GlanceModifier.height(8.dp))
             LazyColumn {
                 var lineDrawn = false
@@ -91,9 +96,9 @@ class AgendaWidget : GlanceAppWidget() {
                 if (!lineDrawn) item { Box(GlanceModifier.fillMaxWidth().padding(vertical = 4.dp)) { Box(GlanceModifier.fillMaxWidth().height(2.dp).background(Color(0xFFFF3B30))) {} } }
                 item {
                     Text("DOMANI", modifier = GlanceModifier.padding(top = 8.dp, bottom = 4.dp),
-                        style = TextStyle(color = ColorProvider(Color.White), fontSize = 13.sp, fontWeight = FontWeight.Bold))
+                        style = TextStyle(color = ColorProvider(Color.White), fontSize = sz(13), fontWeight = FontWeight.Bold))
                 }
-                if (tomorrow.isEmpty()) item { Text("Niente in agenda", style = TextStyle(color = ColorProvider(Dim), fontSize = 13.sp)) }
+                if (tomorrow.isEmpty()) item { Text("Niente in agenda", style = TextStyle(color = ColorProvider(Dim), fontSize = sz(13))) }
                 tomorrow.forEach { item { Line(it) } }
             }
         }
@@ -111,9 +116,9 @@ class AgendaWidget : GlanceAppWidget() {
             Spacer(GlanceModifier.width(8.dp))
             Text(if (it.hasTime && !it.allDay) it.start.format(Fmt.time) else "All day",
                 modifier = GlanceModifier.width(52.dp),
-                style = TextStyle(color = ColorProvider(Dim), fontSize = 13.sp))
+                style = TextStyle(color = ColorProvider(Dim), fontSize = sz(13)))
             Text(it.displayTitle, maxLines = 1,
-                style = TextStyle(color = ColorProvider(if (it.done) Dim else Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold))
+                style = TextStyle(color = ColorProvider(if (it.done) Dim else Color.White), fontSize = sz(14), fontWeight = FontWeight.Bold))
         }
     }
 

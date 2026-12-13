@@ -65,6 +65,9 @@ import com.gianlucagiorgi.wilco.data.Fmt
 import com.gianlucagiorgi.wilco.data.LocalTask
 import com.gianlucagiorgi.wilco.data.Store
 import com.gianlucagiorgi.wilco.data.Undo
+import com.gianlucagiorgi.wilco.data.MeetingLinks
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Share
 import com.gianlucagiorgi.wilco.data.Feedback
 import com.gianlucagiorgi.wilco.data.Features
 import com.gianlucagiorgi.wilco.data.Move
@@ -91,7 +94,7 @@ import java.time.temporal.IsoFields
 import java.time.temporal.TemporalAdjusters
 
 /** Viste a scelta, come su iPhone: Oggi, 3 giorni, Settimana, Mese. */
-enum class AgendaView(val label: String, val days: Int) { TODAY("Oggi", 1), THREE("3 giorni", 3), WEEK("Settimana", 7), MONTH("Mese", 1) }
+enum class AgendaView(val label: String, val days: Int) { TODAY("Oggi", 1), THREE("3 gg", 3), WEEK("Sett.", 7), NEXT7("7 gg", 7), MONTH("Mese", 1) }
 
 @Composable
 fun AgendaScreen() {
@@ -133,7 +136,7 @@ fun AgendaScreen() {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     AgendaView.entries.forEachIndexed { i, x ->
                         SegmentedButton(view == x, { view = x; Store.setStr("agenda.view", x.name) },
-                            SegmentedButtonDefaults.itemShape(i, AgendaView.entries.size)) { Text(x.label, fontSize = 12.sp, maxLines = 1) }
+                            SegmentedButtonDefaults.itemShape(i, AgendaView.entries.size), icon = {}) { Text(x.label, fontSize = 12.sp, maxLines = 1) }
                     }
                 }
             }
@@ -294,9 +297,15 @@ private fun DayCard(day: LocalDate, items: List<AgendaItem>, onOpen: (AgendaItem
                 progress = { done.toFloat() / items.size }, color = Accent, trackColor = Card2,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(8.dp).clip(RoundedCornerShape(4.dp)),
             )
-            Text("Totale: ${items.size - meetings} task" + (if (meetings > 0) " · $meetings riunion${if (meetings == 1) "e" else "i"}" + (if (vtc > 0) " ($vtc VTC)" else "") else ""),
-                color = Accent, fontWeight = FontWeight.SemiBold)
             if (Features.FUEL.on) FuelGauge(items.filter { !it.done }, day)
+        }
+        if (day == LocalDate.now()) {
+            val waiting = Store.tasks.value.filter { it.person != null && !it.done }
+            if (waiting.isNotEmpty()) {
+                val people = waiting.mapNotNull { it.person?.lowercase() }.distinct().size
+                Text("Da ricevere: ${waiting.size} da $people person${if (people == 1) "a" else "e"}", color = Dim, fontSize = 14.sp,
+                    modifier = Modifier.clickable { Nav.tab.value = 2 }.padding(top = 4.dp))
+            }
         }
         if (prio.isNotEmpty()) {
             Text("★ PRIORITÀ", color = Accent, fontWeight = FontWeight.Black, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
@@ -349,6 +358,8 @@ fun ItemSheet(ai: AgendaItem, onClose: () -> Unit) {
     storeVersion()
     val task = ai.taskId?.let { Store.task(it) }
     val person = task?.person ?: ContactAction.person(ai.title)
+    var sharing by remember { mutableStateOf(false) }
+    if (sharing) ShareSheet(ai) { sharing = false }
     FullSheet("Dettagli", onClose, "Fine") {
         item {
             CardBox {
@@ -381,6 +392,12 @@ fun ItemSheet(ai: AgendaItem, onClose: () -> Unit) {
                 val slips = Slips.count(ai)
                 if (slips >= 3) Text("Rimandato $slips volte", color = NowRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
             }
+            ai.meetingLink?.let { u ->
+                Spacer(Modifier.height(10.dp))
+                Pill("Entra · " + MeetingLinks.label(u), Icons.Default.Videocam, Color(0xFF0A84FF), Modifier.fillMaxWidth()) {
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) }
+                }
+            }
             Spacer(Modifier.height(14.dp))
             Pill(if (ai.done) "Rimetti da fare" else "Fatto", Icons.Default.Check, if (ai.done) NowRed else Ok, Modifier.fillMaxWidth()) { Agenda.toggle(ai); onClose() }
             Spacer(Modifier.height(8.dp))
@@ -396,6 +413,8 @@ fun ItemSheet(ai: AgendaItem, onClose: () -> Unit) {
                     onClose()
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            Pill("Condividi", Icons.Default.Share, Accent, Modifier.fillMaxWidth()) { sharing = true }
             if (person != null) { Spacer(Modifier.height(8.dp)); ContactCard(person, ai.title) }
             if (Features.CHECKLISTS.on) { Spacer(Modifier.height(8.dp)); ChecklistCard(ai) }
             Spacer(Modifier.height(40.dp))
@@ -413,6 +432,7 @@ fun AddSheet(day: LocalDate, onClose: () -> Unit) {
     var time by remember { mutableStateOf<LocalTime?>(null) }
     var cal by remember { mutableStateOf(Store.str("add.cal").toLongOrNull() ?: -1L) }   // -1 = attività di WILCO
     var deadline by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf("") }
     LaunchedEffect(text) {
         QuickParse.parse(text)?.let { p -> p.date?.let { date = it }; p.time?.let { time = it }; if (p.deadline) deadline = true }
     }
@@ -431,6 +451,13 @@ fun AddSheet(day: LocalDate, onClose: () -> Unit) {
                     Switch(time != null, { on -> time = if (on) LocalTime.of(9, 0) else null }, colors = SwitchDefaults.colors(checkedTrackColor = Ok))
                 }
                 time?.let { t -> ValueRow("Alle", t.format(Fmt.time)) { pickTime(ctx, t) { time = it } } }
+                if (time != null && cal != -1L && !deadline) {
+                    Text("Link riunione", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                        MeetingLinks.saved.forEach { (k, u) -> Pill(k, Icons.Default.Videocam, if (link == u) Ok else Accent) { link = if (link == u) "" else u } }
+                    }
+                    Field(link, { link = it }, if (MeetingLinks.saved.isEmpty()) "Incolla il link (Zoom, Meet, Teams)" else "Oppure incolla un link")
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("È una scadenza", fontSize = 16.sp, modifier = Modifier.weight(1f))
                     Switch(deadline, { deadline = it }, colors = SwitchDefaults.colors(checkedTrackColor = Ok))
@@ -447,7 +474,7 @@ fun AddSheet(day: LocalDate, onClose: () -> Unit) {
                 val title = QuickParse.clean(text)
                 Store.setStr("add.cal", cal.toString())
                 if (cal == -1L || deadline) Store.upsert(LocalTask(title = title, due = date, time = time, deadline = deadline))
-                else Agenda.addEvent(ctx, cal, title, date, time)
+                else Agenda.addEvent(ctx, cal, title, date, time, link = link.trim().ifEmpty { null })
                 Feedback.ok("Aggiunto " + Fmt.relDay(date).lowercase())
                 onClose()
             }
