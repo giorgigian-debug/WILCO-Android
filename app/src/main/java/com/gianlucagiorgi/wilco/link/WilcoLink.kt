@@ -148,11 +148,12 @@ object WilcoLink {
         get() = arr("link.events").let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.run {
             SharedEvent(getString("id"), optString("from"), optString("title"), getLong("start"),
                 if (has("end")) getLong("end") else null, optBoolean("allDay"),
-                optString("place").ifEmpty { null }, optString("link").ifEmpty { null })
+                optString("place").ifEmpty { null }, optString("link").ifEmpty { null },
+                update = optBoolean("update"), what = optString("what").ifEmpty { null })
         } } }
         set(v) = Store.setStr("link.events", JSONArray(v.map { e -> JSONObject().put("id", e.id).put("from", e.from).put("title", e.title)
             .put("start", e.start).apply { e.end?.let { put("end", it) } }.put("allDay", e.allDay)
-            .apply { e.place?.let { put("place", it) }; e.link?.let { put("link", it) } } }).toString())
+            .apply { e.place?.let { put("place", it) }; e.link?.let { put("link", it) }; put("update", e.update); e.what?.let { put("what", it) } } }).toString())
     // MARK: stato di In & Out (come sull'iPhone)
     private fun setOf(k: String) = arr(k).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
     private fun putSet(k: String, v: Set<String>) = Store.setStr(k, JSONArray(v.toList()).toString())

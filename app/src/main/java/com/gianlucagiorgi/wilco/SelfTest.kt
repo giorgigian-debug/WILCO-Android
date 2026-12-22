@@ -130,7 +130,7 @@ object SelfTest {
         Nav.tab.value = 0; shot("agenda-settimana")
         Nav.tab.value = 1; Store.setStr("agenda.view", "TODAY"); shot("scadenze")
         Nav.tab.value = 0; shot("agenda-oggi")
-        Nav.tab.value = 1; Store.setStr("agenda.view", "MONTH")
+        Nav.tab.value = 1; Store.setStr("agenda.view", "MONTH"); delay(1500)
         Nav.tab.value = 0; shot("agenda-mese")
         Store.setStr("agenda.view", "WEEK")
         Nav.tab.value = 2; shot("in-out")

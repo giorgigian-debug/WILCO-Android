@@ -57,6 +57,10 @@ jobs:
           "$ADB" shell settings put global transition_animation_scale 0
           "$ADB" shell settings put global animator_duration_scale 0
           "$ADB" shell input keyevent 82 || true
+          # niente finestre di sistema sopra le foto (launcher lento del telefono virtuale, notifiche a comparsa)
+          "$ADB" shell settings put global hide_error_dialogs 1 || true
+          "$ADB" shell settings put global heads_up_notifications_enabled 0 || true
+          "$ADB" shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
           echo "ADB=$ADB" >> "$GITHUB_ENV"
 
       - name: Calendario di prova

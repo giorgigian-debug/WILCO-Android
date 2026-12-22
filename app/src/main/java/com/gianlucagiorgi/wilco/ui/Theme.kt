@@ -80,13 +80,23 @@ fun CardBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
 
 @Composable
 fun Pill(text: String, icon: ImageVector?, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.18f)).clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-    ) {
-        icon?.let { Icon(it, null, tint = color, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)) }
-        Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
+    // sui telefoni stretti: prima via l'icona, poi testo un po' più piccolo, mai parole tagliate
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val textW = with(density) { measurer.measure(text, androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)).size.width.toDp() }
+        val fixed = constraints.minWidth == constraints.maxWidth && constraints.hasBoundedWidth
+        val room = if (constraints.hasBoundedWidth) maxWidth else 10_000.dp
+        val withIcon = icon != null && room >= textW + 24.dp + 19.dp
+        val small = room < textW + 24.dp
+        Row(
+            (if (fixed) Modifier.fillMaxWidth() else Modifier).clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.18f))
+                .clickable(onClick = onClick).padding(horizontal = if (small) 6.dp else 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+        ) {
+            if (withIcon) { Icon(icon!!, null, tint = color, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)) }
+            Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = if (small) 12.sp else 14.sp, maxLines = 1, softWrap = false)
+        }
     }
 }
 
