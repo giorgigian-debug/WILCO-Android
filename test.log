@@ -1,0 +1,30 @@
+--------- beginning of main
+I/WILCOTEST( 5254): inizio
+I/WILCOTEST( 5254): busta cifrata andata e ritorno OK
+I/WILCOTEST( 5254): campi kind warn what OK
+I/WILCOTEST( 5254): ora esatta OK
+I/WILCOTEST( 5254): richiesta impegno ricevuta OK
+I/WILCOTEST( 5254): richiesta in attesa fuori dall'agenda OK
+I/WILCOTEST( 5254): niente doppioni OK
+I/WILCOTEST( 5254): richiesta scadenza con ora e promemoria OK
+I/WILCOTEST( 5254): WILCO: in agenda OK
+I/WILCOTEST( 5254): WILCO: scadenza in Scadenze OK
+I/WILCOTEST( 5254): impegno in copia ricevuto OK
+I/WILCOTEST( 5254): modifica: una sola copia, aggiornata OK
+I/WILCOTEST( 5254): rifiuto ricevuto OK
+I/WILCOTEST( 5254): WILCO ricevuto con nota OK
+I/WILCOTEST( 5254): risposta altro orario OK
+I/WILCOTEST( 5254): messaggi che Android non conosce ignorati OK
+I/WILCOTEST( 5254): storico scritto OK
+I/WILCOTEST( 5254): foto agenda-settimana
+I/WILCOTEST( 5254): foto scadenze
+I/WILCOTEST( 5254): foto agenda-oggi
+I/WILCOTEST( 5254): foto agenda-mese
+I/WILCOTEST( 5254): foto in-out
+I/WILCOTEST( 5254): foto assistente
+I/WILCOTEST( 5254): foto briefing
+I/WILCOTEST( 5254): foto debriefing
+I/WILCOTEST( 5254): foto revisione
+I/WILCOTEST( 5254): foto impostazioni
+I/WILCOTEST( 5254): risultato tutto OK
+I/WILCOTEST( 5254): fine
