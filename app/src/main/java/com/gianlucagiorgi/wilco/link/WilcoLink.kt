@@ -42,18 +42,36 @@ object WilcoLink {
     data class Invite(val id: String, val key: String, val name: String, val taskID: String)
     data class Received(val pair: String, val remoteID: String)
     data class Found(val name: String, val hash: String, val pub: String)
+    /**
+     * Messaggio cifrato, campi uguali all'iPhone. `due`: giorno (a mezzanotte); `start`: istante esatto (stesso campo
+     * "due" del JSON, usato quando conta l'ora). I campi che non conosciamo vengono ignorati.
+     */
     data class Payload(
         val t: String, val id: String, val title: String? = null, val due: LocalDate? = null,
         val from: String? = null, val notes: String? = null, val files: List<Pair2>? = null,
-        // impegno mandato in copia (t = "evt"): date e ore esatte, in secondi dal 1/1/2001
         val start: Double? = null, val end: Double? = null, val allDay: Boolean? = null,
         val place: String? = null, val link: String? = null,
+        /** richiesta: "deadline" / "event"; impegno in copia: "update"; risposta "evr": "ok" / "no" / "alt" */
+        val kind: String? = null,
+        val warn: List<Int>? = null,
+        /** impegno condiviso: "event" o "task" */
+        val what: String? = null,
     )
-    /** impegno ricevuto in copia da un altro utente WILCO, in attesa di "Inserisci" */
+    /** impegno ricevuto in copia da un altro utente WILCO, in attesa di risposta */
     data class SharedEvent(
         val id: String, val from: String, val title: String, val start: Long, val end: Long?,
         val allDay: Boolean, val place: String?, val link: String?,
+        val update: Boolean = false, val what: String? = null,
     )
+    /** risposta a un impegno che ho mandato io: accettato, rifiutato o altro orario proposto */
+    data class EventReply(
+        val id: String, val from: String, val title: String, val kind: String, val alt: Long?, val note: String?,
+        val ref: String, val at: Long,
+    )
+    /** impegno che ho mandato in copia a qualcuno, con il suo stato: wait, ok, no, alt */
+    data class SentCopy(val ref: String, val source: String, val to: String, val title: String, val start: Long, val state: String, val at: Long)
+    /** voce dello Storico di In & Out */
+    data class LogEntry(val at: Long, val kind: String, val title: String, val detail: String)
     /** allegato: nome + id del blob cifrato sul server */
     data class Pair2(val name: String, val blob: String)
 
@@ -135,6 +153,61 @@ object WilcoLink {
         set(v) = Store.setStr("link.events", JSONArray(v.map { e -> JSONObject().put("id", e.id).put("from", e.from).put("title", e.title)
             .put("start", e.start).apply { e.end?.let { put("end", it) } }.put("allDay", e.allDay)
             .apply { e.place?.let { put("place", it) }; e.link?.let { put("link", it) } } }).toString())
+    // MARK: stato di In & Out (come sull'iPhone)
+    private fun setOf(k: String) = arr(k).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
+    private fun putSet(k: String, v: Set<String>) = Store.setStr(k, JSONArray(v.toList()).toString())
+    private fun longMap(k: String) = obj(k).let { o -> o.keys().asSequence().associateWith { o.getLong(it) } }
+    private fun putLongMap(k: String, v: Map<String, Long>) = Store.setStr(k, JSONObject(v).toString())
+
+    /** richieste ricevute in attesa del mio WILCO (o rifiuto): fuori dall'agenda */
+    var pending: Set<String> get() = setOf("link.pending"); set(v) = putSet("link.pending", v)
+    fun isPending(id: String) = id in pending
+    /** richieste ricevute che ho accettato (id → quando) */
+    var accepted: Map<String, Long> get() = longMap("link.accepted"); set(v) = putLongMap("link.accepted", v)
+    /** richieste che ho mandato e l'altro ha rifiutato (id → quando) */
+    var declined: Map<String, Long> get() = longMap("link.declined"); set(v) = putLongMap("link.declined", v)
+    /** rifiuti arrivati e non ancora visti */
+    var declinedUnseen: Set<String> get() = setOf("link.declinedUnseen"); set(v) = putSet("link.declinedUnseen", v)
+    /** richieste ricevute che ho rifiutato io */
+    var declinedByMe: Map<String, Long> get() = longMap("link.declinedByMe"); set(v) = putLongMap("link.declinedByMe", v)
+    /** impegni ricevuti inseriti nel calendario: id copia → id evento (una modifica aggiorna quello) */
+    var inserted: Map<String, Long> get() = longMap("link.inserted"); set(v) = putLongMap("link.inserted", v)
+    /** impegni ricevuti tenuti solo in WILCO: id copia → id attività */
+    var got: Map<String, String>
+        get() = obj("link.got").let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+        set(v) = Store.setStr("link.got", JSONObject(v).toString())
+    /** orario che ho proposto io per un impegno ricevuto: se l'altro lo accetta, l'impegno entra da solo */
+    var myAlt: Map<String, Long> get() = longMap("link.myalt"); set(v) = putLongMap("link.myalt", v)
+
+    var replies: List<EventReply>
+        get() = arr("link.replies").let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.run {
+            EventReply(getString("id"), optString("from"), optString("title"), optString("kind"),
+                if (has("alt")) getLong("alt") else null, optString("note").ifEmpty { null }, optString("ref"), optLong("at"))
+        } } }
+        set(v) = Store.setStr("link.replies", JSONArray(v.map { r -> JSONObject().put("id", r.id).put("from", r.from).put("title", r.title)
+            .put("kind", r.kind).apply { r.alt?.let { put("alt", it) }; r.note?.let { put("note", it) } }.put("ref", r.ref).put("at", r.at) }).toString())
+
+    var copies: List<SentCopy>
+        get() = arr("link.copies").let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.run {
+            SentCopy(getString("ref"), optString("source"), optString("to"), optString("title"), optLong("start"), optString("state"), optLong("at"))
+        } } }
+        set(v) = Store.setStr("link.copies", JSONArray(v.map { c -> JSONObject().put("ref", c.ref).put("source", c.source).put("to", c.to)
+            .put("title", c.title).put("start", c.start).put("state", c.state).put("at", c.at) }).toString())
+
+    /** Storico: tutto quello che è partito e arrivato (non si cancella da solo) */
+    var log: List<LogEntry>
+        get() = arr("link.log").let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.run {
+            LogEntry(optLong("at"), optString("kind"), optString("title"), optString("detail"))
+        } } }
+        set(v) = Store.setStr("link.log", JSONArray(v.map { e -> JSONObject().put("at", e.at).put("kind", e.kind).put("title", e.title).put("detail", e.detail) }).toString())
+    fun addLog(kind: String, title: String, detail: String) { log = log + LogEntry(System.currentTimeMillis(), kind, title, detail) }
+
+    /** avviso sul telefono + riga nello Storico */
+    private fun notify(title: String, body: String, kind: String = "received") {
+        addLog(kind, title, body)
+        Notifier.show(app, title, body, "inbox")
+    }
+
     fun isReceived(id: String) = received.containsKey(id)
     fun viaWilco(id: String) = sent.containsKey(id)
     fun isOnWilco(name: String?) = name?.takeIf { it.isNotBlank() }?.let { n -> pair(n) != null || match(n, onWilco) { it.name } != null } ?: false
@@ -173,6 +246,15 @@ object WilcoLink {
     private fun fromSwift(v: Double): LocalDate =
         Instant.ofEpochSecond((v + SWIFT_EPOCH).toLong()).atZone(ZoneId.systemDefault()).toLocalDate()
 
+    /** istante ↔ secondi dal 1/1/2001 (come Swift) */
+    fun sw(t: java.time.LocalDateTime): Double = (t.atZone(ZoneId.systemDefault()).toEpochSecond() - SWIFT_EPOCH).toDouble()
+    fun fromSw(v: Double): java.time.LocalDateTime = Instant.ofEpochSecond((v + SWIFT_EPOCH).toLong()).atZone(ZoneId.systemDefault()).toLocalDateTime()
+    private fun swMillis(v: Double): Long = ((v + SWIFT_EPOCH) * 1000).toLong()
+    fun dmyTime(ms: Long, allDay: Boolean): String {
+        val dt = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime()
+        return dt.toLocalDate().format(Fmt.dmy) + if (allDay) "" else " alle " + dt.toLocalTime().format(Fmt.time)
+    }
+
     fun encode(p: Payload): ByteArray = JSONObject().apply {
         put("t", p.t); put("id", p.id)
         p.title?.let { put("title", it) }; p.due?.let { put("due", swiftDate(it)) }
@@ -181,6 +263,7 @@ object WilcoLink {
         p.start?.let { put("due", it) }   // per "evt" la data è l'inizio esatto
         p.end?.let { put("end", it) }; p.allDay?.let { put("allDay", it) }
         p.place?.let { put("place", it) }; p.link?.let { put("link", it) }
+        p.kind?.let { put("kind", it) }; p.warn?.let { put("warn", JSONArray(it)) }; p.what?.let { put("what", it) }
     }.toString().toByteArray()
 
     fun decode(b: ByteArray): Payload? = runCatching {
@@ -197,6 +280,9 @@ object WilcoLink {
             allDay = if (o.has("allDay")) o.optBoolean("allDay") else null,
             place = o.optString("place").takeIf { o.has("place") && !o.isNull("place") },
             link = o.optString("link").takeIf { o.has("link") && !o.isNull("link") },
+            kind = o.optString("kind").takeIf { o.has("kind") && !o.isNull("kind") },
+            warn = o.optJSONArray("warn")?.let { w -> (0 until w.length()).map { w.getInt(it) } },
+            what = o.optString("what").takeIf { o.has("what") && !o.isNull("what") },
         )
     }.getOrNull()
 
@@ -263,15 +349,26 @@ object WilcoLink {
     }
     private data class Pair3(val notes: String?, val files: List<Pair2>?)
 
+    /** data della richiesta: con l'ora per impegni e scadenze a un'ora precisa */
+    private fun dueRaw(t: LocalTask): Double? = t.due?.let { d -> sw(d.atTime(t.time ?: java.time.LocalTime.MIDNIGHT)) }
+
     suspend fun delegate(t: LocalTask): SendResult {
         register()
-        var p = Payload("deleg", t.id, t.title, t.due, Settings.myName)
+        var p = Payload("deleg", t.id, t.title, t.due, Settings.myName, start = dueRaw(t), kind = t.askKind,
+            warn = if (t.askKind == "deadline") t.warnDays else null)
+        if (t.askKind == "event" && t.due != null && t.time != null) {
+            val s0 = t.due.atTime(t.time)
+            p = p.copy(end = sw(s0.plusMinutes((t.durationMin ?: 60).toLong())), allDay = false)
+        }
+        if (t.askKind == "deadline" && t.time != null) p = p.copy(allDay = false)   // scadenza a un'ora precisa
         val known = pair(t.person) ?: directPair(t.person)
         if (known != null) {
             val ex = extras(t, known.key); p = p.copy(notes = ex.notes, files = ex.files)
             val box = seal(p, known.key) ?: return SendResult.Failed
             call("send", auth().put("pair", known.id).put("kind", "deleg").put("box", box)) ?: return SendResult.Failed
             sent = sent + (t.id to known.id)
+            invites = invites.filter { it.taskID != t.id }
+            addLog("sent", "Chiesto a ${t.person}", "«${t.title}»" + (t.due?.let { " · entro il " + it.format(Fmt.dmy) } ?: ""))
             return SendResult.Sent
         }
         val key = b64(random(32))
@@ -281,35 +378,91 @@ object WilcoLink {
         val id = res.getString("id")
         invites = invites + Invite(id, key, t.person ?: "", t.id)
         sent = sent + (t.id to "invite:$id")
+        addLog("sent", "Chiesto a ${t.person}", "«${t.title}» · con un link")
         return SendResult.InviteLink(res.getString("url") + "#k=" + key)
     }
 
-    /** Manda la copia di un impegno a chi ha WILCO: lo trova in In arrivo e lo inserisce nel suo calendario. */
-    suspend fun sendEvent(i: com.gianlucagiorgi.wilco.data.AgendaItem, to: String): Boolean {
-        register()
-        val pair = pair(to) ?: directPair(to) ?: return false
-        fun sw(t: java.time.LocalDateTime) = (t.atZone(ZoneId.systemDefault()).toEpochSecond() - SWIFT_EPOCH).toDouble()
-        val p = Payload("evt", java.util.UUID.randomUUID().toString().uppercase(), i.title, null, Settings.myName,
-            start = sw(i.start), end = sw(i.end), allDay = i.allDay || !i.hasTime, place = i.location,
-            link = com.gianlucagiorgi.wilco.data.MeetingLinks.find(i.notes ?: "") ?: com.gianlucagiorgi.wilco.data.MeetingLinks.find(i.location ?: ""))
-        val box = seal(p, pair.key) ?: return false
-        return call("send", auth().put("pair", pair.id).put("kind", "evt").put("box", box)) != null
+    /** id fisso per lo stesso impegno: così una modifica aggiorna la copia dell'altro invece di farne un'altra */
+    fun stableID(i: com.gianlucagiorgi.wilco.data.AgendaItem): String {
+        val src = com.gianlucagiorgi.wilco.data.Slips.base(i)
+        return "s-" + MessageDigest.getInstance("SHA-256").digest(src.toByteArray()).joinToString("") { "%02x".format(it) }.take(20)
     }
 
-    /** "Inserisci": l'impegno ricevuto va nel calendario predefinito (o resta in WILCO se non si può scrivere). */
+    /** Manda la copia di un impegno a chi ha WILCO (o la sua modifica, con update = true). */
+    suspend fun sendEvent(i: com.gianlucagiorgi.wilco.data.AgendaItem, to: String, update: Boolean = false,
+                          start: java.time.LocalDateTime? = null, end: java.time.LocalDateTime? = null): Boolean {
+        register()
+        val pair = pair(to) ?: directPair(to) ?: return false
+        val s0 = start ?: i.start; val e0 = if (start != null) (end ?: start.plusHours(1)) else i.end
+        val ref = stableID(i)
+        val p = Payload("evt", ref, i.title, null, Settings.myName,
+            start = sw(s0), end = sw(e0), allDay = i.allDay || !i.hasTime, place = i.location,
+            link = i.meetingLink, kind = if (update) "update" else null,
+            what = if (i.kind == com.gianlucagiorgi.wilco.data.AgendaItem.Kind.TASK) "task" else "event")
+        val box = seal(p, pair.key) ?: return false
+        val ok = call("send", auth().put("pair", pair.id).put("kind", "evt").put("box", box)) != null
+        if (ok) {
+            val startMs = s0.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val old = copies.firstOrNull { it.ref == ref && it.to.equals(pair.name, true) }
+            val c = SentCopy(ref, com.gianlucagiorgi.wilco.data.Slips.base(i), pair.name.ifEmpty { to }, i.title, startMs,
+                if (update) (old?.state ?: "wait") else "wait", System.currentTimeMillis())
+            copies = copies.filter { !(it.ref == ref && it.to.equals(c.to, true)) } + c
+            if (!update) addLog("sent", "Mandato a ${c.to}", "«${i.title}» · " + dmyTime(startMs, p.allDay == true))
+        }
+        return ok
+    }
+
+    /** a chi ho mandato questo impegno (e non l'ha rifiutato): per «Mandi anche la modifica?» */
+    fun sharedWith(i: com.gianlucagiorgi.wilco.data.AgendaItem): List<String> {
+        val ref = stableID(i)
+        return copies.filter { it.ref == ref && it.state != "no" }.map { it.to }.distinct()
+    }
+
+    /** Accetta / Rifiuta / Altro orario per un impegno ricevuto: la risposta torna a chi l'ha mandato */
+    suspend fun replyEvent(e: SharedEvent, accepted: Boolean, note: String = "", alt: java.time.LocalDateTime? = null): Boolean {
+        val parts = e.id.split(":", limit = 2)
+        if (parts.size != 2) return false
+        val pair = pairs.firstOrNull { it.id == parts[0] } ?: return false
+        val due = alt?.let { sw(it) } ?: ((e.start / 1000.0) - SWIFT_EPOCH)
+        val p = Payload("evr", parts[1], e.title, null, Settings.myName, start = due,
+            kind = if (alt != null) "alt" else if (accepted) "ok" else "no", what = e.what,
+            notes = note.trim().ifEmpty { null })
+        if (alt != null) myAlt = myAlt + (e.id to alt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+        val box = seal(p, pair.key) ?: return false
+        val ok = call("send", auth().put("pair", pair.id).put("kind", if (accepted) "wilco" else "no").put("box", box)) != null
+        if (ok) addLog(if (alt != null) "proposed" else if (accepted) "accepted" else "refused",
+            (if (alt != null) "Proposto un altro orario a " else if (accepted) "Accettato da " else "Rifiutato a ") + e.from, "«${e.title}»")
+        return ok
+    }
+
+    /** "Accetta": l'impegno ricevuto va nel calendario predefinito (o resta in WILCO). Se c'era già, lo aggiorna. */
     fun insert(ctx: Context, e: SharedEvent): String {
         events = events.filter { it.id != e.id }
         val start = Instant.ofEpochMilli(e.start).atZone(ZoneId.systemDefault()).toLocalDateTime()
         val end = e.end?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime() }
+        // modifica di un impegno già inserito: aggiorno quello
+        inserted[e.id]?.let { eid ->
+            if (com.gianlucagiorgi.wilco.data.Agenda.eventExists(ctx, eid) &&
+                com.gianlucagiorgi.wilco.data.Agenda.updateEvent(ctx, eid, e.title, start, end, e.allDay, e.place)) return "«${e.title}» aggiornato"
+        }
+        got[e.id]?.let(Store::task)?.let { t ->
+            Store.applyingRemote = true
+            Store.upsert(t.copy(title = e.title, due = start.toLocalDate(), time = if (e.allDay) null else start.toLocalTime()))
+            Store.applyingRemote = false
+            return "«${e.title}» aggiornato"
+        }
         val cal = com.gianlucagiorgi.wilco.data.Agenda.defaultWritableCalendar(ctx)
         if (cal == null) {
-            Store.upsert(LocalTask(title = e.title, due = start.toLocalDate(), time = if (e.allDay) null else start.toLocalTime(), notes = "Da ${e.from} via WILCO"))
+            val t = LocalTask(title = e.title, due = start.toLocalDate(), time = if (e.allDay) null else start.toLocalTime(), notes = "Da ${e.from} via WILCO")
+            Store.upsert(t)
+            got = got + (e.id to t.id)
             return "«${e.title}» inserito in WILCO"
         }
         val minutes = if (end != null) java.time.Duration.between(start, end).toMinutes().toInt().coerceAtLeast(5) else 60
-        val ok = com.gianlucagiorgi.wilco.data.Agenda.addEvent(ctx, cal.first, e.title, start.toLocalDate(),
+        val eid = com.gianlucagiorgi.wilco.data.Agenda.addEventId(ctx, cal.first, e.title, start.toLocalDate(),
             if (e.allDay) null else start.toLocalTime(), minutes, e.place, e.link)
-        if (!ok) { events = events + e; return "" }
+        if (eid == null) { events = events + e; return "" }
+        inserted = inserted + (e.id to eid)
         return "«${e.title}» inserito in ${cal.second}"
     }
 
@@ -317,30 +470,58 @@ object WilcoLink {
         val p = pair(t.person) ?: return false
         if (sent[t.id] != p.id) return false
         val box = seal(Payload("nudge", t.id, t.title, t.due, Settings.myName), p.key) ?: return false
-        return call("send", auth().put("pair", p.id).put("kind", "nudge").put("box", box)) != null
+        val ok = call("send", auth().put("pair", p.id).put("kind", "nudge").put("box", box)) != null
+        if (ok) addLog("sent", "Ricordato a ${t.person}", "«${t.title}»")
+        return ok
     }
 
-    fun reportDone(localID: String, done: Boolean) {
+    /** Ho finito (o riaperto) una cosa che mi avevano chiesto: lo dico a chi me l'ha chiesta, con una nota facoltativa */
+    fun reportDone(localID: String, done: Boolean, note: String? = null) {
         val r = received[localID] ?: return
         val p = pairs.firstOrNull { it.id == r.pair } ?: return
-        val box = seal(Payload(if (done) "done" else "undo", r.remoteID, from = Settings.myName), p.key) ?: return
+        val box = seal(Payload(if (done) "done" else "undo", r.remoteID, from = Settings.myName, notes = note?.trim()?.ifEmpty { null }), p.key) ?: return
         io.launch { call("send", auth().put("pair", p.id).put("kind", if (done) "done" else "undo").put("box", box)) }
+        if (done) addLog("done", "Fatto e detto a ${p.name}", Store.task(localID)?.title?.let { "«$it»" } ?: "")
     }
 
-    /** WILCO su una richiesta ricevuta: accetto con una data e lo dico a chi me l'ha chiesta */
-    fun acknowledge(localID: String, due: LocalDate): Boolean {
+    /** WILCO su una richiesta ricevuta: accetto (con la data chiesta o un'altra) e lo dico a chi me l'ha chiesta */
+    fun acknowledge(localID: String, due: LocalDate, time: java.time.LocalTime? = null, note: String = ""): Boolean {
         val r = received[localID] ?: return false
         val p = pairs.firstOrNull { it.id == r.pair } ?: return false
-        Store.task(localID)?.let { Store.applyingRemote = true; Store.upsert(it.copy(due = due)); Store.applyingRemote = false }
-        val box = seal(Payload("wilco", r.remoteID, Store.task(localID)?.title, due, Settings.myName), p.key) ?: return false
+        val t0 = Store.task(localID) ?: return false
+        val tm = time ?: t0.time
+        var t = t0.copy(due = due, time = tm)
+        // scadenza accettata: ora sta in Scadenze con i suoi promemoria
+        if (t.askKind == "deadline") t = t.copy(deadline = true)
+        Store.applyingRemote = true; Store.upsert(t); Store.applyingRemote = false
+        accepted = accepted + (localID to System.currentTimeMillis())
+        pending = pending - localID
+        val box = seal(Payload("wilco", r.remoteID, t.title, due, Settings.myName, notes = note.trim().ifEmpty { null },
+            start = sw(due.atTime(tm ?: java.time.LocalTime.MIDNIGHT))), p.key) ?: return false
         io.launch { call("send", auth().put("pair", p.id).put("kind", "wilco").put("box", box)) }
+        addLog("accepted", "WILCO a ${p.name}", "«${t.title}» · entro il " + due.format(Fmt.dmy) + (tm?.let { " alle " + it.format(Fmt.time) } ?: ""))
+        com.gianlucagiorgi.wilco.notify.Notifier.scheduleAll(app)
+        return true
+    }
+
+    /** «Rifiuta»: non posso farla. Lo dico a chi me l'ha chiesta e la tolgo dalle cose da fare. */
+    fun decline(localID: String, note: String = ""): Boolean {
+        val r = received[localID] ?: return false
+        val p = pairs.firstOrNull { it.id == r.pair } ?: return false
+        val t = Store.task(localID)
+        val box = seal(Payload("no", r.remoteID, t?.title, from = Settings.myName, notes = note.trim().ifEmpty { null }), p.key) ?: return false
+        io.launch { call("send", auth().put("pair", p.id).put("kind", "no").put("box", box)) }
+        declinedByMe = declinedByMe + (localID to System.currentTimeMillis())
+        pending = pending - localID
+        t?.let { Store.applyingRemote = true; Store.upsert(it.copy(done = true, completedAt = System.currentTimeMillis())); Store.applyingRemote = false }
+        addLog("refused", "Rifiutato a ${p.name}", t?.title?.let { "«$it»" } ?: "")
         return true
     }
 
     private suspend fun dueChanged(t: LocalTask) {
         val target = received[t.id]?.let { r -> pairs.firstOrNull { it.id == r.pair }?.let { it to r.remoteID } }
             ?: sent[t.id]?.let { pid -> pairs.firstOrNull { it.id == pid }?.let { it to t.id } } ?: return
-        val box = seal(Payload("due", target.second, t.title, t.due, Settings.myName), target.first.key) ?: return
+        val box = seal(Payload("due", target.second, t.title, t.due, Settings.myName, start = dueRaw(t)), target.first.key) ?: return
         call("send", auth().put("pair", target.first.id).put("kind", "due").put("box", box))
     }
 
@@ -398,26 +579,36 @@ object WilcoLink {
         val name = p.from?.ifBlank { null } ?: "Collega"
         pairs = pairs.filter { it.name.lowercase() != name.lowercase() } + Pair(pairID, key, name)
         accept(p, pairID)
-        return "Collegato con $name: da ora le sue richieste arrivano qui."
+        return "Collegato con $name: da ora le sue richieste arrivano qui, in In & Out."
     }
 
-    /** scarica e applica i messaggi in arrivo (all'apertura e ogni 15 minuti) */
+    /** scarica e applica i messaggi in arrivo (all'apertura, ogni 15 minuti e quando arriva una notifica) */
+    @Volatile private var syncing = false
     suspend fun sync() {
-        if (Store.str("link.secret").isEmpty()) return
-        val res = call("inbox", auth()) ?: return
+        if (Store.str("link.secret").isEmpty() || syncing) return
+        syncing = true
+        try { syncOnce() } finally { syncing = false }
+    }
+
+    private suspend fun syncOnce() {
+        // ogni 3 minuti controllo completo, altrimenti basta il segnale "c'è posta" (come l'iPhone, server del 14/12)
+        val full = System.currentTimeMillis() - Store.long("link.fullAt") > 180_000
+        if (full) Store.setLong("link.fullAt", System.currentTimeMillis())
+        val res = call("inbox", auth().put("full", full)) ?: return
         val msgs = res.optJSONArray("messages") ?: return
         if (msgs.length() == 0) return
-        val keys = JSONArray()
+        val keys = mutableListOf<String>()
         for (i in 0 until msgs.length()) {
             val m = msgs.getJSONObject(i)
-            keys.put(m.optString("key"))
+            val mk = m.optString("key").ifEmpty { null }
+            mk?.let { keys += it }
             val kind = m.optString("kind"); val pairID = m.optString("pair")
             if (kind == "accepted") {
                 val inv = invites.firstOrNull { it.id == m.optString("invite") } ?: continue
-                pairs = pairs.filter { it.name.lowercase() != inv.name.lowercase() } + Pair(pairID, inv.key, inv.name)
+                pairs = pairs.filter { it.id != pairID && (inv.name.isEmpty() || it.name.lowercase() != inv.name.lowercase()) } + Pair(pairID, inv.key, inv.name)
                 invites = invites.filter { it.id != inv.id }
                 sent = sent.mapValues { if (it.value == "invite:" + inv.id) pairID else it.value }
-                Notifier.show(app, "${inv.name} ha aperto la richiesta su WILCO", "Da ora vi scrivete direttamente dall'app.")
+                notify("${inv.name} ha aperto la richiesta su WILCO", "Da ora vi scrivete direttamente dall'app.")
                 continue
             }
             if (kind == "direct") {
@@ -427,43 +618,134 @@ object WilcoLink {
                 val name = onWilco.firstOrNull { it.pub == pub }?.name ?: ""
                 pairs = pairs.filter { it.id != pairID } + Pair(pairID, key, name); continue
             }
-            val pair = pairs.firstOrNull { it.id == pairID } ?: continue
-            val p = open(m.optString("box"), pair.key) ?: continue
-            // collegamento senza nome: prende quello di chi scrive
-            if (pair.name.isEmpty() && !p.from.isNullOrBlank()) pairs = pairs.map { if (it.id == pairID) it.copy(name = p.from) else it }
-            when (p.t) {
-                "deleg" -> accept(p, pairID)
-                "evt" -> {
-                    val from = p.from?.ifBlank { null } ?: pair.name
-                    val start = p.start?.let { ((it + SWIFT_EPOCH) * 1000).toLong() } ?: System.currentTimeMillis()
-                    val e = SharedEvent(pairID + ":" + p.id, from, p.title ?: "Impegno", start,
-                        p.end?.let { ((it + SWIFT_EPOCH) * 1000).toLong() }, p.allDay ?: false, p.place, p.link)
-                    if (events.none { it.id == e.id }) {
-                        events = events + e
-                        val dt = Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault())
-                        Notifier.show(app, "$from ti manda un impegno", "\"${e.title}\" · " + dt.toLocalDate().format(Fmt.dmy) +
-                            (if (e.allDay) "" else " alle " + dt.toLocalTime().format(Fmt.time)) + ". Lo trovi in In arrivo.", "inbox")
-                    }
-                }
-                "nudge" -> Notifier.show(app, "${pair.name} ti ricorda", "\"${p.title ?: ""}\"" + (p.due?.let { " entro il " + it.format(Fmt.dmy) } ?: ""))
-                "done", "undo" -> Store.task(p.id)?.let { t ->
-                    val d = p.t == "done"
-                    Store.upsert(t.copy(done = d, completedAt = if (d) System.currentTimeMillis() else null))
-                    if (d) Notifier.show(app, "${pair.name} ha fatto: ${t.title}", "Segnato come ricevuto in WILCO.")
-                }
-                "wilco" -> localTask(p, pairID)?.let { t ->
-                    Store.applyingRemote = true; Store.upsert(t.copy(due = p.due ?: t.due)); Store.applyingRemote = false
-                    acked = acked + (t.id to (p.due ?: t.due ?: LocalDate.now()))
-                    Notifier.show(app, "${pair.name}: WILCO ✅ ${t.title}", "Ricevuto, lo fa" + (p.due?.let { " entro il " + it.format(Fmt.dmy) } ?: ""))
-                }
-                "due" -> localTask(p, pairID)?.takeIf { it.due != p.due }?.let { t ->
-                    Store.applyingRemote = true; Store.upsert(t.copy(due = p.due)); Store.applyingRemote = false
-                    if (acked.containsKey(t.id) && p.due != null) acked = acked + (t.id to p.due)
-                    Notifier.show(app, "${pair.name} ha spostato la scadenza", "\"${t.title}\"" + (p.due?.let { " ora entro il " + it.format(Fmt.dmy) } ?: ""))
+            val box = m.optString("box").ifEmpty { null } ?: continue
+            var pair = pairs.firstOrNull { it.id == pairID }
+            var p = pair?.let { open(box, it.key) }
+            if (p == null) {
+                // collegamento che non conosco o con la chiave cambiata: provo con le chiavi di chi ha WILCO in rubrica
+                for (f in onWilco) {
+                    val k = sharedKey(f.pub) ?: continue
+                    val o = open(box, k) ?: continue
+                    val np = Pair(pairID, k, pair?.name?.ifEmpty { null } ?: f.name)
+                    pairs = pairs.filter { it.id != pairID } + np
+                    pair = np; p = o; break
                 }
             }
+            // non leggibile: non confermo la consegna, così il server non lo cancella
+            if (pair == null || p == null) { mk?.let { keys.remove(it) }; continue }
+            // collegamento senza nome: prende quello di chi scrive
+            if (pair.name.isEmpty() && !p.from.isNullOrBlank()) {
+                pairs = pairs.map { if (it.id == pairID) it.copy(name = p.from!!) else it }
+                pair = pair.copy(name = p.from!!)
+            }
+            val who = pair.name.ifEmpty { p.from ?: "" }
+            when (p.t) {
+                "deleg" -> accept(p, pairID)
+                "evt" -> receiveEvent(p, pairID, p.from?.ifBlank { null } ?: pair.name)
+                "evr" -> if (!(p.kind ?: "").startsWith("m")) receiveReply(p, who)
+                "nudge" -> notify("$who ti ricorda", "\"${p.title ?: ""}\"" + (p.due?.let { " entro il " + it.format(Fmt.dmy) } ?: ""))
+                "done", "undo" -> (localTask(p, pairID) ?: if (sent.containsKey(p.id)) Store.task(p.id) else null)?.let { t ->
+                    // solo per cose che ho davvero mandato io
+                    val d = p.t == "done"
+                    val already = t.done && d
+                    val note = p.notes?.trim().orEmpty()
+                    var nt = t.copy(done = d, completedAt = if (d) (t.completedAt ?: System.currentTimeMillis()) else null)
+                    if (note.isNotEmpty()) nt = nt.copy(notes = (t.notes?.let { "$it\n\n" } ?: "") + "Nota di $who: $note")
+                    Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
+                    if (d && note.isNotEmpty()) notify("$who ha chiuso e ha aggiunto una nota", "«${t.title}» · 💬 $note", "done")
+                    else if (d && !already) notify("$who ha fatto: ${t.title}", "L'ha segnata come fatta. La trovi nello Storico di In & Out.", "done")
+                }
+                "wilco" -> localTask(p, pairID)?.let { t ->
+                    val note = p.notes?.trim().orEmpty()
+                    val at = p.start?.let(::fromSw)
+                    var nt = t
+                    if (at != null) nt = nt.copy(due = at.toLocalDate(), time = if (t.time != null) at.toLocalTime() else null)
+                    if (note.isNotEmpty()) nt = nt.copy(notes = (t.notes?.let { "$it\n\n" } ?: "") + "Nota di $who: $note")
+                    Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
+                    acked = acked + (t.id to (nt.due ?: LocalDate.now()))
+                    val body = nt.due?.let { "Ricevuto, lo fa entro il " + it.format(Fmt.dmy) } ?: "Ricevuto, lo fa"
+                    notify("$who: WILCO ✅ ${t.title}", if (note.isEmpty()) body else "$body · 💬 $note", "accepted")
+                }
+                "no" -> localTask(p, pairID)?.let { t ->
+                    declined = declined + (t.id to System.currentTimeMillis())
+                    declinedUnseen = declinedUnseen + t.id
+                    notify("$who non può: ${t.title}", "Ha rifiutato la richiesta. La trovi in In & Out: chiedila a qualcun altro o cambiala.", "refused")
+                }
+                "due" -> localTask(p, pairID)?.let { t ->
+                    val at = p.start?.let(::fromSw)
+                    val nd = at?.toLocalDate() ?: p.due
+                    val nt = t.copy(due = nd, time = if (t.time != null && at != null) at.toLocalTime() else t.time)
+                    if (nt.due != t.due || nt.time != t.time) {
+                        Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
+                        if (acked.containsKey(t.id) && nd != null) acked = acked + (t.id to nd)
+                        notify("$who ha spostato la scadenza", "\"${t.title}\"" + (nd?.let { " ora entro il " + it.format(Fmt.dmy) } ?: ""), "moved")
+                    }
+                }
+                // progetti, gruppi d'agenda e proposte di spostamento: non ancora su Android
+                else -> {}
+            }
         }
-        call("ack", auth().put("keys", keys))
+        if (keys.isNotEmpty()) call("ack", auth().put("keys", JSONArray(keys)))
+        Store.bump()
+    }
+
+    /** impegno ricevuto in copia (nuovo, modificato, o risposta all'orario che avevo proposto io) */
+    private fun receiveEvent(p: Payload, pairID: String, from: String) {
+        val id = pairID + ":" + p.id
+        val k = p.kind ?: ""
+        // cambi che l'iPhone manda quando l'impegno è già stato concordato
+        if (k in listOf("move", "moveok", "movecancel", "moveout", "cancel")) {
+            if (k == "cancel" || k == "moveout") {
+                events = events.filter { it.id != id }
+                notify("$from ha tolto un impegno", "«${p.title ?: "Impegno"}». Se l'avevi accettato, toglilo dalla tua agenda.", "moved")
+            } else if (p.start != null && (k == "move" || k == "moveok")) {
+                events = events.map { if (it.id == id) it.copy(start = swMillis(p.start), end = p.end?.let(::swMillis)) else it }
+                inserted[id]?.let { eid ->
+                    com.gianlucagiorgi.wilco.data.Agenda.updateEvent(app, eid, p.title ?: "Impegno", fromSw(p.start), p.end?.let(::fromSw), p.allDay ?: false, p.place)
+                }
+                notify("$from ha spostato un impegno", "«${p.title ?: "Impegno"}» · " + dmyTime(swMillis(p.start), p.allDay ?: false), "moved")
+            }
+            return
+        }
+        val start = p.start?.let(::swMillis) ?: System.currentTimeMillis()
+        var e = SharedEvent(id, from, p.title ?: "Impegno", start, p.end?.let(::swMillis), p.allDay ?: false, p.place, p.link, what = p.what)
+        val whenTxt = dmyTime(start, e.allDay)
+        val mine = myAlt[id]
+        if (k == "update" && !inserted.containsKey(id) && mine != null) {
+            // risposta all'orario che avevo proposto
+            myAlt = myAlt - id
+            val before = events.firstOrNull { it.id == id }?.start
+            if (kotlin.math.abs(start - mine) < 60_000) {
+                insert(app, e)
+                notify("$from ha accettato il tuo orario", "\"${e.title}\" · $whenTxt. È nella tua agenda.", "accepted")
+            } else {
+                events = events.filter { it.id != id } + e
+                val same = before?.let { kotlin.math.abs(it - start) < 60_000 } ?: false
+                notify(if (same) "$from tiene l'orario di prima" else "$from propone un altro orario", "\"${e.title}\" · $whenTxt. Rispondi da In & Out.",
+                    if (same) "refused" else "proposed")
+            }
+        } else if (k == "update") {
+            // modifica di un impegno già ricevuto: sostituisce la copia in attesa, o aggiorna quella accettata
+            e = e.copy(update = true)
+            events = events.filter { it.id != id } + e
+            notify("$from ha cambiato un impegno", "\"${e.title}\" ora è il $whenTxt. Lo aggiorni da In & Out.", "moved")
+        } else if (events.none { it.id == id }) {
+            events = events + e
+            notify("$from ti manda un impegno", "\"${e.title}\" · $whenTxt. Lo trovi in In & Out.")
+        }
+    }
+
+    /** risposta a un impegno che ho mandato io */
+    private fun receiveReply(p: Payload, from: String) {
+        val kind = p.kind ?: "no"
+        val alt = if (kind == "alt") p.start?.let(::swMillis) else null
+        val r = EventReply(java.util.UUID.randomUUID().toString(), from, p.title ?: "", kind, alt, p.notes?.trim()?.ifEmpty { null },
+            p.id, System.currentTimeMillis())
+        replies = replies + r
+        copies = copies.map { if (it.ref == p.id && it.to.equals(from, true)) it.copy(state = if (alt != null) "alt" else kind) else it }
+        val head = when (kind) { "ok" -> "ha accettato"; "alt" -> "propone un altro orario"; else -> "ha rifiutato" }
+        notify("$from $head", "«${r.title}»" + (alt?.let { " · " + dmyTime(it, false) } ?: "") + (r.note?.let { " · 💬 $it" } ?: ""),
+            if (kind == "alt") "proposed" else if (kind == "ok") "accepted" else "refused")
     }
 
     private fun localTask(p: Payload, pair: String): LocalTask? {
@@ -471,23 +753,38 @@ object WilcoLink {
         return received.entries.firstOrNull { it.value.pair == pair && it.value.remoteID == p.id }?.key?.let(Store::task)
     }
 
+    /** Una richiesta ricevuta: resta in In & Out finché non dico WILCO (o Rifiuta) */
     private suspend fun accept(p: Payload, pair: String) {
         if (received.values.any { it.pair == pair && it.remoteID == p.id }) return
         val from = p.from?.ifBlank { null } ?: pairs.firstOrNull { it.id == pair }?.name ?: ""
         if (from.isNotEmpty()) pairs = pairs.map { if (it.id == pair && it.name.isEmpty()) it.copy(name = from) else it }
-        val t = LocalTask(
-            title = p.title ?: "Richiesta", due = p.due ?: LocalDate.now(),
+        val at = p.start?.let(::fromSw)
+        var t = LocalTask(
+            title = p.title ?: "Richiesta", due = at?.toLocalDate() ?: LocalDate.now(),
             notes = "Richiesta da $from via WILCO" + (p.notes?.let { "\n\n$it" } ?: ""),
+            askKind = p.kind,
         )
+        if (p.kind == "event" && at != null) {
+            // impegno: giorno e ora precisi
+            t = t.copy(time = at.toLocalTime(), durationMin = p.end?.let { ((swMillis(it) - swMillis(p.start!!)) / 60_000).toInt().coerceAtLeast(5) } ?: 60)
+        }
+        if (p.kind == "deadline") {
+            // scadenza: i promemoria scelti da chi la chiede; va in Scadenze quando l'accetto con WILCO
+            t = t.copy(warnDays = p.warn ?: listOf(7, 3, 1))
+            if (p.allDay == false && at != null) t = t.copy(time = at.toLocalTime())
+        }
+        pending = pending + t.id
         Store.upsert(t)
+        // segnata subito come ricevuta: due controlli della posta insieme non creano due copie
+        received = received + (t.id to Received(pair, p.id))
         val key = pairs.firstOrNull { it.id == pair }?.key
         if (key != null) p.files?.forEach { f ->
             val r = call("blob-get", auth().put("id", f.blob)) ?: return@forEach
             openBytes(r.getString("box"), key)?.let { Attachments.add(app, t.id, f.name, it) }
         }
-        received = received + (t.id to Received(pair, p.id))
-        Notifier.show(app, "$from ti chiede: ${t.title}",
-            (p.due?.let { "Entro il " + it.format(Fmt.dmy) } ?: "Trovi tutto in WILCO → In arrivo") +
+        val kindTxt = when (p.kind) { "deadline" -> "Scadenza"; "event" -> "Impegno"; else -> "Entro il" }
+        notify("$from ti chiede: ${t.title}",
+            (t.due?.let { "$kindTxt " + (if (p.kind == null) "" else "il ") + it.format(Fmt.dmy) + (t.time?.let { tm -> " alle " + tm.format(Fmt.time) } ?: "") } ?: "Trovi tutto in WILCO → In & Out") +
                 (p.files?.takeIf { it.isNotEmpty() }?.let { " · ${it.size} allegati" } ?: ""))
     }
 

@@ -60,6 +60,8 @@ object Store {
                 put("deadline", t.deadline)
                 put("warn", JSONArray(t.warnDays))
                 put("createdAt", t.createdAt)
+                t.askKind?.let { put("askKind", it) }
+                t.durationMin?.let { put("durationMin", it) }
             })
         }
         p.edit().putString("tasks", a.toString()).apply()
@@ -80,6 +82,8 @@ object Store {
                 deadline = o.optBoolean("deadline"),
                 warnDays = o.optJSONArray("warn")?.let { w -> (0 until w.length()).map { w.getInt(it) } } ?: listOf(7, 1),
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                askKind = o.optString("askKind").takeIf { it.isNotEmpty() },
+                durationMin = if (o.has("durationMin")) o.getInt("durationMin") else null,
             )
         }
     }
@@ -98,6 +102,8 @@ object Store {
     fun str(k: String, def: String = "") = p.getString(k, def) ?: def
     fun setStr(k: String, v: String) { p.edit().putString(k, v).apply(); bump() }
     fun int(k: String, def: Int) = p.getInt(k, def)
+    fun long(k: String, def: Long = 0) = p.getLong(k, def)
+    fun setLong(k: String, v: Long) { p.edit().putLong(k, v).apply() }
     fun setInt(k: String, v: Int) { p.edit().putInt(k, v).apply(); bump() }
 
     /** calendari nascosti (id) */

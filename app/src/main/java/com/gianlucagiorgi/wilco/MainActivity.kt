@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -51,7 +52,7 @@ import com.gianlucagiorgi.wilco.ui.BriefingScreen
 import com.gianlucagiorgi.wilco.ui.DeadlinesScreen
 import com.gianlucagiorgi.wilco.ui.DebriefScreen
 import com.gianlucagiorgi.wilco.ui.Dim
-import com.gianlucagiorgi.wilco.ui.InboxScreen
+import com.gianlucagiorgi.wilco.ui.InOutScreen
 import com.gianlucagiorgi.wilco.ui.OnboardingScreen
 import com.gianlucagiorgi.wilco.ui.SettingsScreen
 import com.gianlucagiorgi.wilco.ui.WilcoTheme
@@ -142,7 +143,11 @@ fun Root() {
     val sheet by Nav.sheet.collectAsState()
     val tasks by Store.tasks.collectAsState()
     val deadlines = tasks.count { it.deadline && !it.done }
-    val waiting = tasks.count { it.person != null && !it.done }
+    // In & Out: cose che aspettano una mia risposta
+    com.gianlucagiorgi.wilco.ui.storeVersion()
+    val pend = com.gianlucagiorgi.wilco.link.WilcoLink.pending
+    val waiting = tasks.count { it.id in pend && !it.done } + com.gianlucagiorgi.wilco.link.WilcoLink.events.size +
+        com.gianlucagiorgi.wilco.link.WilcoLink.replies.size + com.gianlucagiorgi.wilco.link.WilcoLink.declinedUnseen.size
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Scaffold(
@@ -161,9 +166,9 @@ fun Root() {
                     }, label = { Text("Scadenze") }, colors = colors)
                     NavigationBarItem(tab == 2, { Nav.tab.value = 2 }, {
                         BadgedBox(badge = { if (waiting > 0) Badge(containerColor = Accent) { Text("$waiting", color = Color.Black) } }) {
-                            Icon(Icons.Default.MailOutline, null)
+                            Icon(Icons.Default.SwapHoriz, null)
                         }
-                    }, label = { Text("In arrivo") }, colors = colors)
+                    }, label = { Text("In & Out") }, colors = colors)
                     NavigationBarItem(tab == 3, { Nav.tab.value = 3 }, { Icon(Icons.Default.AutoAwesome, null) }, label = { Text("Assistente") }, colors = colors)
                 }
             },
@@ -172,7 +177,7 @@ fun Root() {
                 when (tab) {
                     0 -> AgendaScreen()
                     1 -> DeadlinesScreen()
-                    2 -> InboxScreen()
+                    2 -> InOutScreen()
                     else -> AssistantScreen()
                 }
             }
@@ -184,6 +189,7 @@ fun Root() {
             Sheet.REVIEW -> com.gianlucagiorgi.wilco.ui.ReviewScreen { Nav.sheet.value = Sheet.NONE }
             Sheet.NONE -> {}
         }
+        com.gianlucagiorgi.wilco.ui.ResendHost()
         com.gianlucagiorgi.wilco.ui.BannerHost()
         com.gianlucagiorgi.wilco.ui.CelebrationHost()
     }

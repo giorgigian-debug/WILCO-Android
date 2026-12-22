@@ -94,10 +94,12 @@ object Agenda {
         Store.tasks.value.forEach { t ->
             val due = t.due ?: return@forEach
             if (due.isBefore(from) || due.isAfter(to)) return@forEach
+            // richiesta ricevuta non ancora accettata (WILCO) né rifiutata: resta solo in In & Out
+            if (com.gianlucagiorgi.wilco.link.WilcoLink.isPending(t.id)) return@forEach
             val s = due.atTime(t.time ?: LocalTime.MIDNIGHT)
             out += AgendaItem(
                 id = "task:${t.id}", title = if (t.person != null) "${t.title} — da ${t.person}" else t.title,
-                start = s, end = s.plusMinutes(if (t.time != null) 30 else 0), allDay = t.time == null, hasTime = t.time != null,
+                start = s, end = s.plusMinutes(if (t.time != null) (t.durationMin ?: 30).toLong() else 0), allDay = t.time == null, hasTime = t.time != null,
                 calendar = "WILCO", color = 0xFFFF9500.toInt(), kind = AgendaItem.Kind.TASK, done = t.done, taskId = t.id,
             )
         }
@@ -137,7 +139,12 @@ object Agenda {
         val ok = move(ctx, item, day)
         if (ok) {
             if (day.isAfter(item.day)) Slips.add(item)
-            if (!quiet) { Feedback.ok("Spostato " + Move.label(day)); Feedback.tick() }
+            if (!quiet) {
+                Feedback.ok("Spostato " + Move.label(day)); Feedback.tick()
+                // l'avevo mandato a qualcuno su WILCO: chiedo se mandare anche la modifica
+                val to = com.gianlucagiorgi.wilco.link.WilcoLink.sharedWith(item)
+                if (to.isNotEmpty()) com.gianlucagiorgi.wilco.ui.ResendAsk.req.value = com.gianlucagiorgi.wilco.ui.ResendAsk.Req(Slips.base(item), day, to)
+            }
         } else if (!quiet) Feedback.red("Calendario in sola lettura: non si può spostare")
         return ok
     }
@@ -180,7 +187,11 @@ object Agenda {
         return c.id to c.name
     }
 
-    fun addEvent(ctx: Context, cal: Long, title: String, day: LocalDate, time: LocalTime?, minutes: Int = 60, location: String? = null, link: String? = null): Boolean {
+    fun addEvent(ctx: Context, cal: Long, title: String, day: LocalDate, time: LocalTime?, minutes: Int = 60, location: String? = null, link: String? = null): Boolean =
+        addEventId(ctx, cal, title, day, time, minutes, location, link) != null
+
+    /** come addEvent, ma restituisce l'id dell'evento creato (null se non è riuscito) */
+    fun addEventId(ctx: Context, cal: Long, title: String, day: LocalDate, time: LocalTime?, minutes: Int = 60, location: String? = null, link: String? = null): Long? {
         Store.setStr("cal.default", cal.toString())
         val v = ContentValues().apply {
             link?.takeIf { it.isNotBlank() }?.let { put(CalendarContract.Events.DESCRIPTION, it) }
@@ -197,9 +208,33 @@ object Agenda {
                 put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
             }
         }
-        return runCatching { ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v) != null }
+        return runCatching { ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v)?.let { ContentUris.parseId(it) } }
+            .getOrNull().also { Store.bump() }
+    }
+
+    /** cambia un evento già nel calendario (impegno ricevuto e poi modificato da chi l'ha mandato) */
+    fun updateEvent(ctx: Context, id: Long, title: String, start: java.time.LocalDateTime, end: java.time.LocalDateTime?, allDay: Boolean, location: String?): Boolean {
+        val v = ContentValues().apply {
+            put(CalendarContract.Events.TITLE, title)
+            put(CalendarContract.Events.EVENT_LOCATION, location ?: "")
+            if (allDay) {
+                val s = start.toLocalDate().atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
+                put(CalendarContract.Events.DTSTART, s); put(CalendarContract.Events.DTEND, s + 86_400_000L)
+                put(CalendarContract.Events.ALL_DAY, 1); put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+            } else {
+                put(CalendarContract.Events.DTSTART, start.millis()); put(CalendarContract.Events.DTEND, (end ?: start.plusHours(1)).millis())
+                put(CalendarContract.Events.ALL_DAY, 0); put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+            }
+        }
+        return runCatching { ctx.contentResolver.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), v, null, null) > 0 }
             .getOrDefault(false).also { Store.bump() }
     }
+
+    /** l'evento esiste ancora nel calendario? */
+    fun eventExists(ctx: Context, id: Long): Boolean = runCatching {
+        ctx.contentResolver.query(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), arrayOf(CalendarContract.Events._ID),
+            CalendarContract.Events.DELETED + "=0", null, null)?.use { it.count > 0 } ?: false
+    }.getOrDefault(false)
 
     fun deleteEvent(ctx: Context, id: Long) = runCatching {
         ctx.contentResolver.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null) > 0

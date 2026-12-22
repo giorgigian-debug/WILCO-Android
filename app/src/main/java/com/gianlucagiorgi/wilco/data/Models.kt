@@ -59,6 +59,10 @@ data class LocalTask(
     val deadline: Boolean = false,       // scadenza vera e propria
     val warnDays: List<Int> = listOf(7, 1),
     val createdAt: Long = System.currentTimeMillis(),
+    /** richiesta: null = cosa da fare, "deadline" = scadenza (con promemoria), "event" = impegno con ora e durata */
+    val askKind: String? = null,
+    /** durata di un impegno chiesto (minuti) */
+    val durationMin: Int? = null,
 )
 
 object Fmt {
