@@ -35,7 +35,7 @@ object SelfTest {
     suspend fun run(ctx: Context) {
         log("inizio")
         delay(4000)
-        runCatching { logic() }.onFailure { ko++; log("logica KO eccezione ${it.javaClass.simpleName}: ${it.message}") }
+        runCatching { logic(ctx) }.onFailure { ko++; log("logica KO eccezione ${it.javaClass.simpleName}: ${it.message}") }
         Store.bump()
         tour()
         cleanup()
@@ -43,7 +43,7 @@ object SelfTest {
         log("fine")
     }
 
-    private suspend fun logic() {
+    private suspend fun logic(ctx: Context) {
         val key = WilcoLink.b64(ByteArray(32) { (it * 7 + 3).toByte() })
         WilcoLink.pairs = WilcoLink.pairs.filter { it.id != PAIR } + WilcoLink.Pair(PAIR, key, "Mario Rossi")
         val pair = WilcoLink.pairs.first { it.id == PAIR }
