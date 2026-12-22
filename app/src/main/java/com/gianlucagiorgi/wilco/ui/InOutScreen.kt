@@ -262,7 +262,7 @@ fun InOutScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
                         val isUpdate = WilcoLink.inserted.containsKey(e.id) || WilcoLink.got.containsKey(e.id)
                         Pill(if (isUpdate) "Aggiorna" else "Accetta", Icons.Default.Check, Ok, Modifier.weight(1f)) {
-                            val run = { n: String ->
+                            val run: (String) -> Unit = { n ->
                                 val r = WilcoLink.insert(ctx, e)
                                 if (r.isEmpty()) Feedback.red("Non sono riuscito a inserirlo nel calendario. Riprova.")
                                 else {

@@ -638,55 +638,60 @@ object WilcoLink {
                 pairs = pairs.map { if (it.id == pairID) it.copy(name = p.from!!) else it }
                 pair = pair.copy(name = p.from!!)
             }
-            val who = pair.name.ifEmpty { p.from ?: "" }
-            when (p.t) {
-                "deleg" -> accept(p, pairID)
-                "evt" -> receiveEvent(p, pairID, p.from?.ifBlank { null } ?: pair.name)
-                "evr" -> if (!(p.kind ?: "").startsWith("m")) receiveReply(p, who)
-                "nudge" -> notify("$who ti ricorda", "\"${p.title ?: ""}\"" + (p.due?.let { " entro il " + it.format(Fmt.dmy) } ?: ""))
-                "done", "undo" -> (localTask(p, pairID) ?: if (sent.containsKey(p.id)) Store.task(p.id) else null)?.let { t ->
-                    // solo per cose che ho davvero mandato io
-                    val d = p.t == "done"
-                    val already = t.done && d
-                    val note = p.notes?.trim().orEmpty()
-                    var nt = t.copy(done = d, completedAt = if (d) (t.completedAt ?: System.currentTimeMillis()) else null)
-                    if (note.isNotEmpty()) nt = nt.copy(notes = (t.notes?.let { "$it\n\n" } ?: "") + "Nota di $who: $note")
-                    Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
-                    if (d && note.isNotEmpty()) notify("$who ha chiuso e ha aggiunto una nota", "«${t.title}» · 💬 $note", "done")
-                    else if (d && !already) notify("$who ha fatto: ${t.title}", "L'ha segnata come fatta. La trovi nello Storico di In & Out.", "done")
-                }
-                "wilco" -> localTask(p, pairID)?.let { t ->
-                    val note = p.notes?.trim().orEmpty()
-                    val at = p.start?.let(::fromSw)
-                    var nt = t
-                    if (at != null) nt = nt.copy(due = at.toLocalDate(), time = if (t.time != null) at.toLocalTime() else null)
-                    if (note.isNotEmpty()) nt = nt.copy(notes = (t.notes?.let { "$it\n\n" } ?: "") + "Nota di $who: $note")
-                    Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
-                    acked = acked + (t.id to (nt.due ?: LocalDate.now()))
-                    val body = nt.due?.let { "Ricevuto, lo fa entro il " + it.format(Fmt.dmy) } ?: "Ricevuto, lo fa"
-                    notify("$who: WILCO ✅ ${t.title}", if (note.isEmpty()) body else "$body · 💬 $note", "accepted")
-                }
-                "no" -> localTask(p, pairID)?.let { t ->
-                    declined = declined + (t.id to System.currentTimeMillis())
-                    declinedUnseen = declinedUnseen + t.id
-                    notify("$who non può: ${t.title}", "Ha rifiutato la richiesta. La trovi in In & Out: chiedila a qualcun altro o cambiala.", "refused")
-                }
-                "due" -> localTask(p, pairID)?.let { t ->
-                    val at = p.start?.let(::fromSw)
-                    val nd = at?.toLocalDate() ?: p.due
-                    val nt = t.copy(due = nd, time = if (t.time != null && at != null) at.toLocalTime() else t.time)
-                    if (nt.due != t.due || nt.time != t.time) {
-                        Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
-                        if (acked.containsKey(t.id) && nd != null) acked = acked + (t.id to nd)
-                        notify("$who ha spostato la scadenza", "\"${t.title}\"" + (nd?.let { " ora entro il " + it.format(Fmt.dmy) } ?: ""), "moved")
-                    }
-                }
-                // progetti, gruppi d'agenda e proposte di spostamento: non ancora su Android
-                else -> {}
-            }
+            dispatch(p, pairID, pair)
         }
         if (keys.isNotEmpty()) call("ack", auth().put("keys", JSONArray(keys)))
         Store.bump()
+    }
+
+    /** applica un messaggio già aperto (anche usato dalla prova automatica) */
+    internal suspend fun dispatch(p: Payload, pairID: String, pair: Pair) {
+        val who = pair.name.ifEmpty { p.from ?: "" }
+        when (p.t) {
+            "deleg" -> accept(p, pairID)
+            "evt" -> receiveEvent(p, pairID, p.from?.ifBlank { null } ?: pair.name)
+            "evr" -> if (!(p.kind ?: "").startsWith("m")) receiveReply(p, who)
+            "nudge" -> notify("$who ti ricorda", "\"${p.title ?: ""}\"" + (p.due?.let { " entro il " + it.format(Fmt.dmy) } ?: ""))
+            "done", "undo" -> (localTask(p, pairID) ?: if (sent.containsKey(p.id)) Store.task(p.id) else null)?.let { t ->
+                // solo per cose che ho davvero mandato io
+                val d = p.t == "done"
+                val already = t.done && d
+                val note = p.notes?.trim().orEmpty()
+                var nt = t.copy(done = d, completedAt = if (d) (t.completedAt ?: System.currentTimeMillis()) else null)
+                if (note.isNotEmpty()) nt = nt.copy(notes = (t.notes?.let { "$it\n\n" } ?: "") + "Nota di $who: $note")
+                Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
+                if (d && note.isNotEmpty()) notify("$who ha chiuso e ha aggiunto una nota", "«${t.title}» · 💬 $note", "done")
+                else if (d && !already) notify("$who ha fatto: ${t.title}", "L'ha segnata come fatta. La trovi nello Storico di In & Out.", "done")
+            }
+            "wilco" -> localTask(p, pairID)?.let { t ->
+                val note = p.notes?.trim().orEmpty()
+                val at = p.start?.let(::fromSw)
+                var nt = t
+                if (at != null) nt = nt.copy(due = at.toLocalDate(), time = if (t.time != null) at.toLocalTime() else null)
+                if (note.isNotEmpty()) nt = nt.copy(notes = (t.notes?.let { "$it\n\n" } ?: "") + "Nota di $who: $note")
+                Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
+                acked = acked + (t.id to (nt.due ?: LocalDate.now()))
+                val body = nt.due?.let { "Ricevuto, lo fa entro il " + it.format(Fmt.dmy) } ?: "Ricevuto, lo fa"
+                notify("$who: WILCO ✅ ${t.title}", if (note.isEmpty()) body else "$body · 💬 $note", "accepted")
+            }
+            "no" -> localTask(p, pairID)?.let { t ->
+                declined = declined + (t.id to System.currentTimeMillis())
+                declinedUnseen = declinedUnseen + t.id
+                notify("$who non può: ${t.title}", "Ha rifiutato la richiesta. La trovi in In & Out: chiedila a qualcun altro o cambiala.", "refused")
+            }
+            "due" -> localTask(p, pairID)?.let { t ->
+                val at = p.start?.let(::fromSw)
+                val nd = at?.toLocalDate() ?: p.due
+                val nt = t.copy(due = nd, time = if (t.time != null && at != null) at.toLocalTime() else t.time)
+                if (nt.due != t.due || nt.time != t.time) {
+                    Store.applyingRemote = true; Store.upsert(nt); Store.applyingRemote = false
+                    if (acked.containsKey(t.id) && nd != null) acked = acked + (t.id to nd)
+                    notify("$who ha spostato la scadenza", "\"${t.title}\"" + (nd?.let { " ora entro il " + it.format(Fmt.dmy) } ?: ""), "moved")
+                }
+            }
+            // progetti, gruppi d'agenda e proposte di spostamento: non ancora su Android
+            else -> {}
+        }
     }
 
     /** impegno ricevuto in copia (nuovo, modificato, o risposta all'orario che avevo proposto io) */

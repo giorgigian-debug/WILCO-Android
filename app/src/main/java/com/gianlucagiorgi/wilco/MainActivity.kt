@@ -81,6 +81,9 @@ object Nav {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // prova automatica sul telefono virtuale (solo build di prova)
+        val selfTest = BuildConfig.DEBUG && intent?.getBooleanExtra("wilcotest", false) == true
+        if (selfTest) SelfTest.prepare()
         handle(intent)
         com.gianlucagiorgi.wilco.data.TextSize.current
         setContent {
@@ -93,6 +96,7 @@ class MainActivity : ComponentActivity() {
                 ) { Root() }
             }
         }
+        if (selfTest) lifecycleScope.launch { SelfTest.run(this@MainActivity) }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }

@@ -1,0 +1,137 @@
+name: Prova su Android virtuale
+
+# Installa l'ultima WILCO-test.apk su un telefono Android virtuale pulito, la apre come la prima volta,
+# poi lancia la prova automatica (SelfTest): prove di logica dei messaggi e giro delle pagine con le foto.
+# Verde solo se arriva a "WILCOTEST fine" senza KO e senza crash.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || true
+
+      - name: APK di prova
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download test -R "$GITHUB_REPOSITORY" -p WILCO-test.apk
+          ls -l WILCO-test.apk
+          gh release view test -R "$GITHUB_REPOSITORY" --json name -q .name || true
+
+      - name: Telefono virtuale
+        run: |
+          set -e
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          AVDM=$(dirname "$SDKM")/avdmanager
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /dev/null
+          echo no | "$AVDM" create avd -n prova -k "system-images;android-34;google_apis;x86_64" -d pixel_6 --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd prova -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -timezone Europe/Rome -camera-back none -camera-front none > emulator.log 2>&1 &
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          "$ADB" wait-for-device
+          for i in $(seq 1 120); do
+            if [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then echo "acceso dopo $((i*5)) s"; break; fi
+            sleep 5
+          done
+          "$ADB" shell settings put global window_animation_scale 0
+          "$ADB" shell settings put global transition_animation_scale 0
+          "$ADB" shell settings put global animator_duration_scale 0
+          "$ADB" shell input keyevent 82 || true
+          echo "ADB=$ADB" >> "$GITHUB_ENV"
+
+      - name: Calendario di prova
+        run: |
+          set -e
+          $ADB shell "content insert --uri 'content://com.android.calendar/calendars?caller_is_syncadapter=true&account_name=prova&account_type=LOCAL' \
+            --bind account_name:s:prova --bind account_type:s:LOCAL --bind name:s:Lavoro --bind calendar_displayName:s:Lavoro \
+            --bind calendar_color:i:-16744193 --bind calendar_access_level:i:700 --bind ownerAccount:s:prova \
+            --bind visible:i:1 --bind sync_events:i:1"
+          CAL=$($ADB shell "content query --uri content://com.android.calendar/calendars --projection _id" | grep -o '_id=[0-9]*' | tail -1 | cut -d= -f2)
+          echo "calendario $CAL"
+          ev() {
+            D=$(TZ=Europe/Rome date -d "$2 days" +%F)
+            S=$(TZ=Europe/Rome date -d "$D $3" +%s)000; E=$(TZ=Europe/Rome date -d "$D $4" +%s)000
+            $ADB shell "content insert --uri content://com.android.calendar/events --bind calendar_id:l:$CAL \
+              --bind title:s:'$1' --bind dtstart:l:$S --bind dtend:l:$E --bind eventTimezone:s:Europe/Rome --bind eventLocation:s:'$5'"
+          }
+          ev "Riunione staff" 0 09:00 10:00 "Sala briefing"
+          ev "Call con fornitore" 0 11:30 12:00 "https://meet.google.com/abc-defg-hij"
+          ev "Pranzo con Luca" 0 13:00 14:00 "Brescia"
+          ev "Revisione budget" 0 16:00 17:30 ""
+          ev "Palestra" -1 18:00 19:00 ""
+          ev "Dentista" 1 15:00 15:45 "Via Milano 10"
+          ev "Riunione di reparto" 1 09:30 11:00 ""
+          ev "Consegna relazione" 2 10:00 11:00 ""
+          $ADB shell "content query --uri content://com.android.calendar/events --projection title" | head -20
+
+      - name: Installa e primo avvio
+        run: |
+          set -e
+          mkdir -p shots
+          $ADB install -r WILCO-test.apk
+          for p in READ_CALENDAR WRITE_CALENDAR READ_CONTACTS POST_NOTIFICATIONS; do
+            $ADB shell pm grant com.gianlucagiorgi.wilco android.permission.$p || true
+          done
+          $ADB logcat -c
+          $ADB shell am start -W -n com.gianlucagiorgi.wilco/.MainActivity
+          sleep 10
+          $ADB exec-out screencap -p > shots/00-benvenuto.png
+          if ! $ADB shell pidof com.gianlucagiorgi.wilco > /dev/null; then
+            echo "::error::L'app si è chiusa al primo avvio"
+            $ADB logcat -d -b crash | tail -80
+            exit 1
+          fi
+          echo "primo avvio: app aperta"
+
+      - name: Prova automatica e foto
+        run: |
+          $ADB shell am force-stop com.gianlucagiorgi.wilco
+          $ADB logcat -c
+          ($ADB logcat -v brief WILCOTEST:I AndroidRuntime:E '*:S' > test.log 2>&1 &)
+          $ADB shell am start -W -n com.gianlucagiorgi.wilco/.MainActivity --ez wilcotest true
+          n=1; seen=0
+          for i in $(seq 1 240); do
+            sleep 1
+            mapfile -t shots < <(grep -o 'foto [a-z-]*' test.log | cut -d' ' -f2)
+            while [ $seen -lt ${#shots[@]} ]; do
+              name=${shots[$seen]}; seen=$((seen+1))
+              $ADB exec-out screencap -p > "shots/$(printf %02d $n)-$name.png"; n=$((n+1))
+              echo "foto $name"
+            done
+            if grep -q "WILCOTEST.*fine" test.log; then break; fi
+            if ! $ADB shell pidof com.gianlucagiorgi.wilco > /dev/null; then echo "app chiusa"; break; fi
+          done
+          echo "----- log -----"
+          cat test.log
+          $ADB logcat -d -b crash > crash.log || true
+
+      - name: Foto e log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prova-android-${{ github.run_number }}
+          path: |
+            shots/
+            test.log
+            crash.log
+            emulator.log
+
+      - name: Esito
+        run: |
+          if grep -q "gianlucagiorgi" crash.log; then echo "::error::Crash di WILCO"; cat crash.log; exit 1; fi
+          if grep -q " KO" test.log; then echo "::error::Prove KO"; grep " KO" test.log; exit 1; fi
+          if ! grep -q "WILCOTEST.*fine" test.log; then echo "::error::La prova non è arrivata alla fine"; exit 1; fi
+          echo "Tutto OK"
