@@ -41,11 +41,17 @@ Ogni push su `main` crea una nuova build e sostituisce la release `test`. Il tit
 - [ ] **Solleciti automatici** delle deleghe (se accesi).
 - [ ] **Dettatura** (microfono) in + e nell'Assistente; **Fotocamera** negli allegati.
 - [ ] **Widget**: spunta dalla casella senza aprire l'app; "N da spuntare".
-- [ ] **Condividi** un impegno a un contatto WILCO → l'altro lo trova in In arrivo → **Inserisci** (anche da/verso iPhone).
-- [ ] **In arrivo**: Chiedi a qualcuno (+), Aspetti da altri, **Ricordaglielo** (WILCO, WhatsApp, SMS, Mail, Chiama, Teams, Slack).
+- [ ] **Condividi** un impegno a un contatto WILCO → l'altro lo trova in In & Out → **Accetta / Altro orario / Rifiuta** (anche da/verso iPhone).
+- [ ] Sposta un impegno che hai condiviso → **«Mandi anche la modifica?»** → all'altro arriva aggiornato, non doppio.
+- [ ] **Richieste** da In & Out → Chiedi a qualcuno (+): **Da fare / Scadenza / Impegno**. Chi riceve: **WILCO · Altra data · Rifiuta**; la casella compare solo dopo il WILCO.
+- [ ] Richiesta **rifiutata**: chi l'ha mandata la vede in rosso; **WILCO con nota**: la nota arriva.
+- [ ] **In & Out**: Novità, Ti hanno chiesto, Ricevuti su WILCO, Condivisi, Aspetti da altri, **Storico**; **Ricordaglielo** (WILCO, WhatsApp, SMS, Mail, Chiama, Teams, Slack).
 - [ ] **Link riunione** in un nuovo impegno (link fissi in Impostazioni) e **Entra** nei dettagli.
 - [ ] **Dimensione del testo** (Impostazioni → Aspetto), anche nel widget.
 - [ ] **Deleghe Android ↔ iPhone**: invio, ricezione, pollice WILCO, scadenza uguale sui due telefoni.
+
+## Prova automatica
+Il workflow **Prova su Android virtuale** (Actions → Run workflow) installa l'ultima APK su un telefono virtuale pulito, la apre e fa il giro delle pagine con le foto (artifact `prova-android-<n>`). Le prove di logica dei messaggi stanno in `SelfTest.kt`.
 
 ## Telefoni
 Se possibile: un Pixel (Android "pulito"), un **Samsung** e uno **Xiaomi**. Sugli ultimi due controllare che avvisi e sincronizzazione ogni 15 minuti funzionino anche con lo schermo spento da un po' (risparmio batteria).

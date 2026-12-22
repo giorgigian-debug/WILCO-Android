@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   prova:
@@ -41,11 +41,15 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd prova -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -timezone Europe/Rome -camera-back none -camera-front none > emulator.log 2>&1 &
           ADB="$ANDROID_HOME/platform-tools/adb"
-          "$ADB" wait-for-device
+          "$ADB" start-server
+          booted=0
           for i in $(seq 1 120); do
-            if [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then echo "acceso dopo $((i*5)) s"; break; fi
             sleep 5
+            if ! pgrep -f "qemu-system|emulator" > /dev/null; then echo "::error::Il telefono virtuale si è chiuso"; tail -60 emulator.log; exit 1; fi
+            if [ "$(timeout 10 "$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then echo "acceso dopo $((i*5)) s"; booted=1; break; fi
+            if [ $((i % 12)) -eq 0 ]; then echo "--- $((i*5)) s ---"; "$ADB" devices; tail -5 emulator.log; fi
           done
+          if [ $booted -ne 1 ]; then echo "::error::Il telefono virtuale non si accende"; tail -80 emulator.log; exit 1; fi
           "$ADB" shell settings put global window_animation_scale 0
           "$ADB" shell settings put global transition_animation_scale 0
           "$ADB" shell settings put global animator_duration_scale 0
@@ -117,6 +121,18 @@ jobs:
           echo "----- log -----"
           cat test.log
           $ADB logcat -d -b crash > crash.log || true
+
+      - name: Foto nel repo (ramo prove-android)
+        if: always()
+        run: |
+          mkdir -p out && cp -r shots out/ 2>/dev/null || true
+          cp test.log crash.log emulator.log out/ 2>/dev/null || true
+          cd out
+          git init -q -b prove-android
+          git config user.name "WILCO prova"; git config user.email "prova@wilco.local"
+          echo "Run ${{ github.run_number }} · $(date -u)" > LEGGIMI.txt
+          git add -A && git commit -q -m "Prova Android ${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" prove-android
 
       - name: Foto e log
         if: always()
