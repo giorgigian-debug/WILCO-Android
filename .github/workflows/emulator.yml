@@ -33,11 +33,14 @@ jobs:
       - name: Telefono virtuale
         run: |
           set -e
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
           AVDM=$(dirname "$SDKM")/avdmanager
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" --install "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /dev/null
           echo no | "$AVDM" create avd -n prova -k "system-images;android-34;google_apis;x86_64" -d pixel_6 --force
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           nohup "$ANDROID_HOME/emulator/emulator" -avd prova -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -timezone Europe/Rome -camera-back none -camera-front none > emulator.log 2>&1 &
           ADB="$ANDROID_HOME/platform-tools/adb"
